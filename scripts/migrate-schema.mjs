@@ -1,20 +1,28 @@
 #!/usr/bin/env node
 /**
- * scripts/migrate-schema.mjs — One-time schema migration runner.
+ * scripts/migrate-schema.mjs — Idempotent schema migration runner.
  *
- * Run this ONCE after deploying a new version that introduced schema changes.
- * It is safe to run multiple times; each ALTER TABLE is guarded by a column-
- * existence check.  It will NOT be executed on every server boot.
+ * Runs automatically before `npm run dev` and `npm start` (predev / prestart
+ * hooks in package.json), outside the Next.js server process. It is safe to run
+ * any number of times; each change is guarded or idempotent.
  *
- * Usage:
- *   node scripts/migrate-schema.mjs
+ *  - Creates DB_NAME if it does not exist.
+ *  - On an empty database it does nothing: the server creates all tables from
+ *    the current models on first boot (sequelize.sync).
+ *  - On an existing database it brings older tables up to the current schema,
+ *    then adds any column a Sequelize model defines that its table is missing
+ *    (using the model's type/null/default). Existing columns are never dropped
+ *    or changed by that step; it exits non-zero if a column cannot be added.
  *
- * Required env variables (loaded from .env.local via dotenv):
- *   DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME
- *   (or DATABASE_URL for socketPath, e.g. /tmp/mysql.sock)
+ * Manual usage:
+ *   npm run migrate:schema
+ *
+ * Env variables (read from .env.local):
+ *   DB_HOST, DB_PORT, DB_USER, DB_PASS, DB_NAME
+ *   DB_SOCKET (optional Unix socket path, e.g. /tmp/mysql.sock)
  */
 import { createRequire } from 'module';
-import { readFileSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -43,24 +51,63 @@ loadEnv();
 const require = createRequire(import.meta.url);
 const mysql = require('mysql2/promise');
 
-async function getConn() {
+const DB_NAME = process.env.DB_NAME || process.env.MYSQL_DATABASE || 'tinitracker';
+
+function connOptions() {
   const opts = {
-    user:     process.env.DB_USER     || process.env.MYSQL_USER     || 'root',
-    password: process.env.DB_PASSWORD || process.env.MYSQL_PASSWORD || '',
-    database: process.env.DB_NAME     || process.env.MYSQL_DATABASE || 'tinitracker',
+    user:     process.env.DB_USER || process.env.MYSQL_USER || 'root',
+    // DB_PASS is what the app itself reads (lib/db/sequelize.js).
+    password: process.env.DB_PASS ?? process.env.DB_PASSWORD ?? process.env.MYSQL_PASSWORD ?? '',
   };
-  const socketPath = process.env.DB_SOCKET || (process.env.DB_HOST === 'localhost' ? '/tmp/mysql.sock' : null);
+  // Use a Unix socket only when one is configured explicitly, or when DB_HOST is
+  // localhost and the classic macOS socket exists. Otherwise TCP (always on Windows).
+  const defaultSock = '/tmp/mysql.sock';
+  const socketPath = process.env.DB_SOCKET
+    || (process.env.DB_HOST === 'localhost' && existsSync(defaultSock) ? defaultSock : null);
   if (socketPath) {
     opts.socketPath = socketPath;
   } else {
     opts.host = process.env.DB_HOST || 'localhost';
     opts.port = Number(process.env.DB_PORT) || 3306;
   }
-  return mysql.createConnection(opts);
+  return opts;
+}
+
+/**
+ * Connect to DB_NAME, creating the database first if it does not exist.
+ * Tries the database directly first so a user without CREATE privilege still
+ * works when the database is already there.
+ */
+async function getConn() {
+  const opts = connOptions();
+  try {
+    return await mysql.createConnection({ ...opts, database: DB_NAME });
+  } catch (err) {
+    if (err.code !== 'ER_BAD_DB_ERROR') throw err;
+  }
+  const admin = await mysql.createConnection(opts);
+  try {
+    await admin.query(
+      `CREATE DATABASE IF NOT EXISTS \`${DB_NAME.replace(/`/g, '``')}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+    );
+    console.log(`✅ Created database \`${DB_NAME}\``);
+  } finally {
+    await admin.end();
+  }
+  return mysql.createConnection({ ...opts, database: DB_NAME });
+}
+
+async function tableExists(conn, table) {
+  const [rows] = await conn.query('SHOW TABLES LIKE ?', [table]);
+  return rows.length > 0;
 }
 
 /** Check if a column exists, run DDL if not. Returns true if the DDL ran. */
 async function addColumnIfMissing(conn, table, column, ddl) {
+  if (!(await tableExists(conn, table))) {
+    console.log(`  ⏭  ${table} does not exist yet (created by the server on first boot)`);
+    return false;
+  }
   const [rows] = await conn.query(`SHOW COLUMNS FROM \`${table}\` LIKE '${column}';`);
   if (rows.length === 0) {
     await conn.query(ddl);
@@ -73,6 +120,10 @@ async function addColumnIfMissing(conn, table, column, ddl) {
 
 /** Check if an index exists, run DDL if not. */
 async function addIndexIfMissing(conn, table, indexName, ddl) {
+  if (!(await tableExists(conn, table))) {
+    console.log(`  ⏭  ${table} does not exist yet (created by the server on first boot)`);
+    return false;
+  }
   const [rows] = await conn.query(`SHOW INDEX FROM \`${table}\` WHERE Key_name = '${indexName}';`);
   if (rows.length === 0) {
     await conn.query(ddl);
@@ -83,11 +134,92 @@ async function addIndexIfMissing(conn, table, indexName, ddl) {
   return false;
 }
 
+/**
+ * Compare every Sequelize model with its table and add any column the model
+ * defines but the table is missing, using the model's own type/default/null
+ * settings. Tables that do not exist are left to the server's sequelize.sync().
+ * Never drops or changes existing columns. Sets a non-zero exit code if a
+ * column could not be added, so a deploy does not silently run on a broken schema.
+ */
+async function addMissingModelColumns() {
+  // lib/db/models uses ESM syntax in a package without "type": "module"; Node
+  // >= 20.19 / 22.12 detects that and warns. Silence only that one warning.
+  const emitWarning = process.emitWarning;
+  process.emitWarning = (w, ...rest) => {
+    const code = typeof rest[0] === 'object' ? rest[0]?.code : rest[1];
+    if (code === 'MODULE_TYPELESS_PACKAGE_JSON') return;
+    return emitWarning.call(process, w, ...rest);
+  };
+
+  let sequelize;
+  try {
+    ({ sequelize } = await import('../lib/db/models/index.js'));
+  } catch (err) {
+    console.log(`  ⚠️  Could not load models (${err.message}); skipping model column check.`);
+    return;
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+
+  const qi = sequelize.getQueryInterface();
+  let added = 0;
+  const failed = [];
+  try {
+    for (const model of Object.values(sequelize.models)) {
+      const table = model.getTableName();
+      const tableName = typeof table === 'string' ? table : table.tableName;
+      let existing;
+      try {
+        existing = await qi.describeTable(tableName);
+      } catch {
+        continue; // table does not exist yet: created by sequelize.sync() on boot
+      }
+      for (const [name, attr] of Object.entries(model.getAttributes())) {
+        const column = attr.field || name;
+        if (existing[column] || attr.primaryKey) continue;
+        // Foreign keys and unique indexes are deliberately not added here: on a
+        // table that already has rows they can fail or need a data fix first.
+        const def = { type: attr.type, allowNull: attr.allowNull !== false };
+        const dv = attr.defaultValue;
+        // JS-side defaults (DataTypes.NOW, UUIDV4, functions) have no SQL DEFAULT.
+        if (dv !== undefined && typeof dv !== 'function' && !(dv && typeof dv === 'object' && dv.key)) {
+          def.defaultValue = dv;
+        }
+        try {
+          await qi.addColumn(tableName, column, def);
+          console.log(`  ✅ Added column ${tableName}.${column}`);
+          added++;
+        } catch (err) {
+          console.log(`  ❌ Could not add ${tableName}.${column}: ${err.message}`);
+          failed.push(`${tableName}.${column}`);
+        }
+      }
+    }
+  } finally {
+    await sequelize.close();
+  }
+
+  if (failed.length) {
+    console.log(`  ❌ ${failed.length} column(s) still missing: ${failed.join(', ')}`);
+    process.exitCode = 1;
+  } else {
+    console.log(added ? `  ✅ ${added} column(s) added from models` : '  ⏭  all model columns present');
+  }
+}
+
 async function run() {
   const conn = await getConn();
   console.log('✅ Connected to MySQL\n');
 
   try {
+    // Fresh database: the server creates every table from the current models on
+    // first boot (sequelize.sync), so there is nothing to migrate yet.
+    const [tables] = await conn.query('SHOW TABLES');
+    if (tables.length === 0) {
+      console.log('ℹ️  Empty database — tables will be created by the server on first boot. Nothing to migrate.\n');
+      return;
+    }
+
     // ── Phase 1–3: roles.role VARCHAR(64) ────────────────────────────────────
     console.log('--- users.role VARCHAR(64) ---');
     await conn.query(
@@ -173,15 +305,23 @@ async function run() {
 
     // ── Phase 5: subscription_requests billing_cycle enum expansion ───────────
     console.log('--- subscription_requests billing_cycle enum ---');
-    await conn.query(
-      "ALTER TABLE subscription_requests MODIFY COLUMN billing_cycle ENUM('monthly','quarterly','annual','yearly') NOT NULL DEFAULT 'monthly';"
-    ).catch(e => console.log('  ⚠️ ', e.message));
-    await conn.query(
-      "UPDATE subscription_requests SET billing_cycle='yearly' WHERE billing_cycle='annual';"
-    ).catch(e => console.log('  ⚠️ ', e.message));
-    await conn.query(
-      "ALTER TABLE subscription_requests MODIFY COLUMN billing_cycle ENUM('monthly','quarterly','yearly') NOT NULL DEFAULT 'monthly';"
-    ).catch(e => console.log('  ⚠️ ', e.message));
+    // Only needed while the legacy 'annual' value is still in the enum; skipping
+    // it otherwise avoids rebuilding the table on every run.
+    const [bcCol] = await conn.query("SHOW COLUMNS FROM subscription_requests LIKE 'billing_cycle'")
+      .catch(() => [[]]);
+    if (bcCol.length && /'annual'/.test(bcCol[0].Type)) {
+      await conn.query(
+        "ALTER TABLE subscription_requests MODIFY COLUMN billing_cycle ENUM('monthly','quarterly','annual','yearly') NOT NULL DEFAULT 'monthly';"
+      ).catch(e => console.log('  ⚠️ ', e.message));
+      await conn.query(
+        "UPDATE subscription_requests SET billing_cycle='yearly' WHERE billing_cycle='annual';"
+      ).catch(e => console.log('  ⚠️ ', e.message));
+      await conn.query(
+        "ALTER TABLE subscription_requests MODIFY COLUMN billing_cycle ENUM('monthly','quarterly','yearly') NOT NULL DEFAULT 'monthly';"
+      ).catch(e => console.log('  ⚠️ ', e.message));
+    } else {
+      console.log('  ⏭  already canonical');
+    }
 
     // ── Phase 5: subscription_requests plan migration ─────────────────────────
     console.log('--- subscription_requests plan data migration ---');
@@ -215,6 +355,21 @@ async function run() {
       conn, 'users', 'force_password_change',
       'ALTER TABLE users ADD COLUMN force_password_change TINYINT(1) NOT NULL DEFAULT 0;'
     );
+
+    // ── Block flags (User.is_blocked, Hospital.is_blocked) ───────────────────
+    console.log('--- is_blocked columns ---');
+    await addColumnIfMissing(
+      conn, 'users', 'is_blocked',
+      'ALTER TABLE users ADD COLUMN is_blocked TINYINT(1) NULL DEFAULT 0;'
+    );
+    await addColumnIfMissing(
+      conn, 'hospitals', 'is_blocked',
+      'ALTER TABLE hospitals ADD COLUMN is_blocked TINYINT(1) NOT NULL DEFAULT 0;'
+    );
+
+    // ── Catch-all: add any other column a model defines but the table lacks ──
+    console.log('--- columns from Sequelize models ---');
+    await addMissingModelColumns();
 
     console.log('\n🎉 Schema migration complete!\n');
   } finally {

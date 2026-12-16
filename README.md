@@ -129,21 +129,23 @@ cp .env.example .env.local
 # Fill in DB credentials, JWT secret, and provider admin credentials
 ```
 
-### 3. Run schema migrations (first-time or after updates)
-
-```bash
-node scripts/migrate-schema.mjs
-```
-
-> **Important:** DDL (schema changes) no longer runs automatically on boot. Run `migrate-schema.mjs` explicitly when pulling schema changes from the team.
-
-### 4. Start the dev server
+### 3. Start the dev server
 
 ```bash
 npm run dev        # Starts on http://localhost:3000
 ```
 
-The server seeds roles, stage templates, and provider admins on first boot. It does **not** alter the DB schema on startup.
+`npm run dev` and `npm start` first run `scripts/migrate-schema.mjs` (npm `predev` / `prestart` hooks), which:
+
+- creates the `DB_NAME` database if it does not exist, and
+- brings an existing database up to the current schema (idempotent; safe on every start), and
+- adds any column defined in `lib/db/models` that a table is missing, using the model's type and default. It never drops or changes existing columns.
+
+The server then creates any missing tables and seeds roles, stage templates, and provider admins. The migration can also be run on its own with `npm run migrate:schema`.
+
+**Fixing missing columns on a server:** back up the database, then run `npm run migrate:schema` and restart the app (e.g. `pm2 restart <id>`).
+
+> If you start the server with `next start` directly (e.g. from pm2 or a process manager), the hook does not run: run `npm run migrate:schema` in your deploy step, or start with `npm start`.
 
 ---
 

@@ -11,8 +11,9 @@
  *  6. Register cron jobs (daily at 08:00 AM)
  *
  * Schema migrations (ALTER TABLE, UPDATE data) are intentionally NOT run here.
- * They live in scripts/migrate-schema.mjs and must be executed manually:
- *   node scripts/migrate-schema.mjs
+ * They live in scripts/migrate-schema.mjs, which also creates the database if
+ * missing, and run automatically before `npm run dev` / `npm start` via the
+ * predev / prestart hooks in package.json.
  *
  * Docs: https://nextjs.org/docs/app/building-your-application/optimizing/instrumentation
  */
