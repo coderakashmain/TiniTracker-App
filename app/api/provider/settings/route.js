@@ -49,7 +49,7 @@ export async function PATCH(request) {
     // Validate values that drive real behavior.
     const trialDays = Number(settings.default_trial_days);
     if (!Number.isFinite(trialDays) || trialDays < 1 || trialDays > 3650) {
-      return NextResponse.json({ error: 'default_trial_days must be between 1 and 3650' }, { status: 400 });
+      return NextResponse.json({ error: 'Trial days must be between 1 and 3650' }, { status: 400 });
     }
     settings.default_trial_days = Math.round(trialDays);
 

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { Hospital, Payment, Subscription } from '@/lib/db/models/index';
-import { isValidPaymentAmount, handleApiError } from '@/lib/utils/validation';
+import { handleApiError } from '@/lib/utils/validation';
+import { paymentProblem } from '@/lib/utils/payments';
 
 // POST /api/provider/hospitals/[id]/payments — record a payment for a hospital
 export async function POST(request, { params }) {
@@ -15,8 +16,8 @@ export async function POST(request, { params }) {
     if (!amount || !payment_date)
       return NextResponse.json({ error: 'amount and payment_date are required' }, { status: 400 });
 
-    if (!isValidPaymentAmount(amount))
-      return NextResponse.json({ error: 'Payment amount must be a positive number' }, { status: 400 });
+    const problem = paymentProblem({ amount, payment_date, currency, reference });
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     const hospital = await Hospital.findByPk(id);
     if (!hospital) return NextResponse.json({ error: 'Hospital not found' }, { status: 404 });

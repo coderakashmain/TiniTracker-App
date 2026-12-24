@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
-import { Announcement } from '@/lib/db/models/index';
+import { Announcement, AppNotification, sequelize } from '@/lib/db/models/index';
+import { handleApiError } from '@/lib/utils/validation';
+import { announcementTextProblem } from '@/lib/utils/announcements';
 
 // DELETE /api/provider/announcements/[id]
 export async function DELETE(request, { params }) {
@@ -14,11 +16,20 @@ export async function DELETE(request, { params }) {
       return NextResponse.json({ error: 'Announcement not found' }, { status: 404 });
     }
 
-    await announcement.destroy();
+    // Remove the copies already sent to hospitals along with it.
+    await sequelize.transaction(async (t) => {
+      await AppNotification.destroy({
+        where: {
+          event_type: 'platform_announcement',
+          'meta.announcement_id': announcement.id,
+        },
+        transaction: t,
+      });
+      await announcement.destroy({ transaction: t });
+    });
     return NextResponse.json({ message: 'Announcement deleted successfully' });
   } catch (error) {
-    console.error('Error deleting announcement:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return handleApiError(error, 'Failed to delete announcement', '[DELETE /provider/announcements/[id]]');
   }
 }
 
@@ -42,10 +53,12 @@ export async function PATCH(request, { params }) {
       }
     }
 
+    const problem = announcementTextProblem(announcement.title, announcement.message);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+
     await announcement.save();
     return NextResponse.json({ message: 'Announcement updated successfully', announcement });
   } catch (error) {
-    console.error('Error updating announcement:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return handleApiError(error, 'Failed to update announcement', '[PATCH /provider/announcements/[id]]');
   }
 }

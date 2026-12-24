@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import {
   sequelize,
@@ -10,6 +9,8 @@ import {
   Subscription,
   Payment,
 } from '@/lib/db/models/index';
+import { normalizePlanKey } from '@/lib/utils/plans';
+import { currentPlan, daysBetween, isPlanLive, todayStr } from '@/lib/utils/subscriptions';
 
 // GET /api/provider/reports/summary — consolidated cross-tenant executive intelligence
 export async function GET(request) {
@@ -17,10 +18,7 @@ export async function GET(request) {
   if (errorResponse) return errorResponse;
 
   try {
-    const today = new Date().toISOString().slice(0, 10);
-    const d30 = new Date();
-    d30.setDate(d30.getDate() + 30);
-    const in30Days = d30.toISOString().slice(0, 10);
+    const today = todayStr();
 
     // 1. Overall Platform KPIs
     const [
@@ -31,9 +29,6 @@ export async function GET(request) {
       totalStages,
       completedStages,
       totalRevenueResult,
-      activeSubscriptionsCount,
-      expiringSoonCount,
-      expiredCount,
     ] = await Promise.all([
       Hospital.count(),
       Hospital.count({ where: { is_blocked: false } }),
@@ -43,27 +38,8 @@ export async function GET(request) {
       PatientStage.count({ where: { status: 'visited' } }),
       Payment.findOne({
         attributes: [[sequelize.fn('COALESCE', sequelize.fn('SUM', sequelize.col('amount')), 0), 'totalRevenue']],
+        where: { currency: 'INR' },
         raw: true,
-      }),
-      Subscription.count({
-        where: {
-          is_active: true,
-          ends_at: { [Op.gte]: today },
-        },
-      }),
-      Subscription.count({
-        where: {
-          is_active: true,
-          ends_at: { [Op.between]: [today, in30Days] },
-        },
-      }),
-      Subscription.count({
-        where: {
-          [Op.or]: [
-            { is_active: false },
-            { ends_at: { [Op.lt]: today } },
-          ],
-        },
       }),
     ]);
 
@@ -104,6 +80,7 @@ export async function GET(request) {
       }),
       Payment.findAll({
         attributes: ['hospital_id', [sequelize.fn('COALESCE', sequelize.fn('SUM', sequelize.col('amount')), 0), 'total_paid']],
+        where: { currency: 'INR' },
         group: ['hospital_id'],
         raw: true,
       }),
@@ -116,16 +93,9 @@ export async function GET(request) {
     const revenueMap = Object.fromEntries(revenueCounts.map(r => [r.hospital_id, Number(r.total_paid || 0)]));
 
     const hospitalPerformance = hospitals.map(h => {
-      const sub = h.Subscriptions?.find(s => s.is_active) || h.Subscriptions?.[0];
-      let daysRemaining = null;
-      let computedStatus = 'none';
-
-      if (sub && sub.ends_at) {
-        const endDate = new Date(sub.ends_at);
-        const diffMs = endDate.getTime() - new Date(today).getTime();
-        daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-        computedStatus = daysRemaining <= 0 || !sub.is_active ? 'expired' : 'active';
-      }
+      const sub = currentPlan(h.Subscriptions);
+      const daysRemaining = sub ? daysBetween(today, sub.ends_at) : null;
+      const computedStatus = !sub ? 'none' : isPlanLive(sub) ? 'active' : 'expired';
 
       const totalP = patientMap[h.id] || 0;
       const totalS = stageTotalMap[h.id] || 0;
@@ -159,19 +129,20 @@ export async function GET(request) {
         [sequelize.fn('COUNT', sequelize.col('id')), 'transaction_count'],
         [sequelize.fn('COALESCE', sequelize.fn('SUM', sequelize.col('amount')), 0), 'total_amount'],
       ],
+      where: { currency: 'INR' },
       group: ['method'],
       raw: true,
     });
 
-    // 4. Plan Distribution
-    const planDistributionResult = await Subscription.findAll({
-      attributes: [
-        'plan',
-        [sequelize.fn('COUNT', sequelize.col('id')), 'count'],
-      ],
-      group: ['plan'],
-      raw: true,
-    });
+    // 4. Plan Distribution: each hospital once, by the plan it is on now
+    const planCounts = {};
+    for (const h of hospitals) {
+      const sub = currentPlan(h.Subscriptions);
+      const key = isPlanLive(sub) ? normalizePlanKey(sub.plan) : 'no_active_plan';
+      planCounts[key] = (planCounts[key] || 0) + 1;
+    }
+
+    const livePlans = hospitalPerformance.filter(h => h.subscriptionStatus === 'active');
 
     return NextResponse.json({
       kpis: {
@@ -184,9 +155,9 @@ export async function GET(request) {
         totalStages,
         completedStages,
         stageCompletionRate: totalStages > 0 ? Math.round((completedStages / totalStages) * 100) : 0,
-        activeSubscriptions: activeSubscriptionsCount,
-        expiringSoonSubscriptions: expiringSoonCount,
-        expiredSubscriptions: expiredCount,
+        activeSubscriptions: livePlans.length,
+        expiringSoonSubscriptions: livePlans.filter(h => h.daysRemaining <= 30).length,
+        expiredSubscriptions: hospitalPerformance.length - livePlans.length,
       },
       hospitalPerformance,
       paymentMethods: paymentMethodsResult.map(pm => ({
@@ -194,9 +165,9 @@ export async function GET(request) {
         count: Number(pm.transaction_count),
         total: Number(pm.total_amount),
       })),
-      planDistribution: planDistributionResult.map(pd => ({
-        plan: pd.plan ? pd.plan.toUpperCase() : 'UNKNOWN',
-        count: Number(pd.count),
+      planDistribution: Object.entries(planCounts).map(([plan, count]) => ({
+        plan: plan.replace(/_/g, ' ').toUpperCase(),
+        count,
       })),
     });
   } catch (error) {

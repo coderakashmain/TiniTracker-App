@@ -41,7 +41,7 @@ export async function GET(request, { params }) {
         },
         {
           model: User,
-          attributes: ['id', 'name', 'email', 'role', 'force_password_change', 'createdAt', 'updatedAt'],
+          attributes: ['id', 'name', 'email', 'role', 'is_blocked', 'force_password_change', 'createdAt', 'updatedAt'],
           separate: true,
           order: [['createdAt', 'ASC']],
         },

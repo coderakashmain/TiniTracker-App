@@ -52,7 +52,7 @@ export async function GET(request) {
           attributes: ['id', 'name', 'address', 'phone', 'is_blocked'],
         }
       ],
-      order: [['ends_at', 'ASC'], ['createdAt', 'DESC']],
+      order: [['ends_at', 'ASC'], ['id', 'DESC']],
       limit,
       offset,
     });

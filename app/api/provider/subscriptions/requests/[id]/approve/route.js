@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { SubscriptionRequest, Subscription, Hospital, AppNotification, ProviderNotification, sequelize } from '@/lib/db/models/index';
 import { normalizePlanKey, normalizeBillingCycle } from '@/lib/utils/plans';
@@ -39,6 +40,13 @@ export async function POST(request, { params }) {
     const t = await sequelize.transaction();
     let activeSub;
     try {
+      // Lock the hospital and look again, so two approvals at once can't both add time.
+      await Hospital.findByPk(req.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+      await req.reload({ transaction: t, lock: t.LOCK.UPDATE });
+      if (req.status === 'approved' || req.status === 'rejected') {
+        throw Object.assign(new Error('This request has already been decided'), { status: 400 });
+      }
+
       // Find current active subscription or create one
       activeSub = await Subscription.findOne({
         where: { hospital_id: req.hospital_id, is_active: true },
@@ -78,6 +86,13 @@ export async function POST(request, { params }) {
       req.reviewed_by = admin.id;
       req.reviewed_at = new Date();
       await req.save({ transaction: t });
+
+      // Close any other request still waiting from this hospital; approving it as
+      // well would add the time twice.
+      await SubscriptionRequest.update(
+        { status: 'rejected', reviewed_by: admin.id, reviewed_at: new Date() },
+        { where: { hospital_id: req.hospital_id, status: 'pending', id: { [Op.ne]: req.id } }, transaction: t }
+      );
 
       // Mark matching provider notification as read (within the transaction)
       await ProviderNotification.update(

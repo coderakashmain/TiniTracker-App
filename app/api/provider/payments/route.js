@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { Payment, Hospital, Subscription } from '@/lib/db/models/index';
-import { isValidPaymentAmount, handleApiError, parsePagination } from '@/lib/utils/validation';
+import { handleApiError, parsePagination } from '@/lib/utils/validation';
+import { paymentProblem } from '@/lib/utils/payments';
 
 // GET /api/provider/payments — list all payments across all hospitals
 export async function GET(request) {
@@ -44,7 +45,7 @@ export async function GET(request) {
           attributes: ['id', 'plan', 'starts_at', 'ends_at'],
         }
       ],
-      order: [['payment_date', 'DESC'], ['createdAt', 'DESC']],
+      order: [['payment_date', 'DESC'], ['id', 'DESC']],
       limit,
       offset,
     });
@@ -77,9 +78,8 @@ export async function POST(request) {
       return NextResponse.json({ error: 'hospital_id, amount, and payment_date are required' }, { status: 400 });
     }
 
-    if (!isValidPaymentAmount(amount)) {
-      return NextResponse.json({ error: 'Payment amount must be a positive number' }, { status: 400 });
-    }
+    const problem = paymentProblem({ amount, payment_date, currency, reference });
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     const hospital = await Hospital.findByPk(hospital_id);
     if (!hospital) {

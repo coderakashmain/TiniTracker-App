@@ -47,7 +47,7 @@ export async function GET(request) {
           attributes: ['id', 'name', 'address', 'phone', 'is_blocked'],
         }
       ],
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit,
       offset,
     });

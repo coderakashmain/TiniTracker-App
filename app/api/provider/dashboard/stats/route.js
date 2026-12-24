@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
+import { isRupeePayment } from '@/lib/utils/payments';
 import { Hospital, User, Patient, Subscription, Payment, ProviderAdmin } from '@/lib/db/models/index';
 import { normalizePlanKey } from '@/lib/utils/plans';
 
@@ -46,7 +47,9 @@ export async function GET(request) {
 
     for (const h of hospitals) {
       const sub = h.Subscriptions?.[0] || null;
-      if (!sub) {
+      // A plan that has ended counts as no active plan, so the tiers add up to
+      // the hospitals that can really sign in.
+      if (!sub || sub.ends_at < today) {
         expiredHospitals++;
         plansBreakdown.none++;
         continue;
@@ -61,25 +64,20 @@ export async function GET(request) {
         plansBreakdown.professional = (plansBreakdown.professional || 0) + 1;
       }
 
-      const isExpired = sub.ends_at < today;
-      if (isExpired) {
-        expiredHospitals++;
-      } else {
-        activeHospitals++;
-        if (sub.ends_at <= in30Days) {
-          expiringSoonCount++;
-          // Days remaining
-          const diffMs = new Date(sub.ends_at) - new Date(today);
-          const daysLeft = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
-          expiringSoonList.push({
-            id: h.id,
-            name: h.name,
-            city: h.address,
-            plan: sub.plan,
-            ends_at: sub.ends_at,
-            daysLeft,
-          });
-        }
+      activeHospitals++;
+      if (sub.ends_at <= in30Days) {
+        expiringSoonCount++;
+        // Days remaining
+        const diffMs = new Date(sub.ends_at) - new Date(today);
+        const daysLeft = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+        expiringSoonList.push({
+          id: h.id,
+          name: h.name,
+          city: h.address,
+          plan: sub.plan,
+          ends_at: sub.ends_at,
+          daysLeft,
+        });
       }
     }
 
@@ -102,7 +100,7 @@ export async function GET(request) {
     let thisMonthRevenue = 0;
     let thisYearRevenue = 0;
 
-    for (const p of payments) {
+    for (const p of payments.filter(isRupeePayment)) {
       const amt = parseFloat(p.amount) || 0;
       totalRevenue += amt;
       if (p.payment_date && p.payment_date.startsWith(currentMonthPrefix)) {
@@ -131,7 +129,7 @@ export async function GET(request) {
     const recentPayments = recentPaymentsRaw.map(p => ({
       id: `pay-${p.id}`,
       type: 'payment_received',
-      title: `Payment received: ₹${Number(p.amount).toLocaleString('en-IN')}`,
+      title: `Payment received: ${isRupeePayment(p) ? '₹' : `${p.currency} `}${Number(p.amount).toLocaleString('en-IN')}`,
       subtitle: `${p.Hospital?.name || 'Hospital #' + p.hospital_id} · ${p.method || 'UPI'}`,
       timestamp: p.createdAt || p.payment_date,
     }));

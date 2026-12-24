@@ -24,9 +24,11 @@ export async function PATCH(request, { params }) {
     const body = await request.json();
     const { name, role, password } = body;
 
-    if (password && isEnvAdmin(targetAdmin.email)) {
+    // The .env values are copied back over the account at every login, so nothing
+    // changed here would last.
+    if (isEnvAdmin(targetAdmin.email)) {
       return NextResponse.json({
-        error: 'Password for environment-managed accounts must be changed directly in your .env or .env.local file.',
+        error: 'This account is set in the .env file on the server. Change its name, role or password there.',
       }, { status: 400 });
     }
 

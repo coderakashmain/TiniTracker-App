@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { Subscription, SubscriptionRequest, ProviderNotification, Hospital, Patient, Notification, User } from '@/lib/db/models/index';
+import { Subscription, SubscriptionRequest, ProviderNotification, Hospital, Patient, Notification, User, sequelize } from '@/lib/db/models/index';
 import { isAdmin } from '@/lib/utils/rbac';
 import { Op } from 'sequelize';
 import { getPlatformSettings, getPlanPrices } from '@/lib/services/platformSettings.service';
@@ -114,20 +114,35 @@ export async function POST(request) {
 
     const hospital = await Hospital.findByPk(user.hospital_id);
 
-    // Create SubscriptionRequest
-    const newRequest = await SubscriptionRequest.create({
-      hospital_id: user.hospital_id,
-      user_id: user.id,
-      user_name: user.name,
-      user_email: user.email,
-      hospital_name: hospital?.name || user.Hospital?.name || 'Hospital',
-      current_plan: currentSub?.plan || 'free_trial',
-      requested_plan: validPlan.key,
-      billing_cycle: normalizedCycle,
-      notes: notes?.trim() || null,
-      contact_phone: contact_phone?.trim() || hospital?.phone || null,
-      status: 'pending',
+    // Create SubscriptionRequest, one waiting request per hospital. The hospital row
+    // is locked so a double click can't get two through.
+    const newRequest = await sequelize.transaction(async (t) => {
+      await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+      const waiting = await SubscriptionRequest.findOne({
+        where: { hospital_id: user.hospital_id, status: 'pending' },
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (waiting) return null;
+      return SubscriptionRequest.create({
+        hospital_id: user.hospital_id,
+        user_id: user.id,
+        user_name: user.name,
+        user_email: user.email,
+        hospital_name: hospital?.name || user.Hospital?.name || 'Hospital',
+        current_plan: currentSub?.plan || 'free_trial',
+        requested_plan: validPlan.key,
+        billing_cycle: normalizedCycle,
+        notes: notes?.trim() || null,
+        contact_phone: contact_phone?.trim() || hospital?.phone || null,
+        status: 'pending',
+      }, { transaction: t });
     });
+    if (!newRequest) {
+      return NextResponse.json({
+        error: 'You already have an upgrade request waiting for approval. Please contact support if you want to change it.',
+      }, { status: 409 });
+    }
 
     // Create ProviderNotification so provider admins see it immediately
     await ProviderNotification.create({

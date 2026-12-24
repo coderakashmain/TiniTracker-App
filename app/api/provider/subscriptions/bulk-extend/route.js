@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
-import { Subscription, sequelize } from '@/lib/db/models/index';
+import { Subscription } from '@/lib/db/models/index';
+import { extendEndDate, hasOtherActivePlan } from '@/lib/utils/subscriptions';
 
 // POST /api/provider/subscriptions/bulk-extend — extend multiple subscriptions by N days
 export async function POST(request) {
@@ -19,24 +20,26 @@ export async function POST(request) {
     });
 
     let updatedCount = 0;
-    const today = new Date();
+    let skippedCount = 0;
 
     for (const sub of subscriptions) {
-      // If current ends_at is in the past, extend from today, otherwise from ends_at
-      const baseDate = sub.ends_at && new Date(sub.ends_at) > today ? new Date(sub.ends_at) : new Date(today);
-      baseDate.setDate(baseDate.getDate() + numDays);
-      const newEndsAt = baseDate.toISOString().slice(0, 10);
+      // Leave old plans alone when the hospital has moved to another one.
+      if (!sub.is_active && await hasOtherActivePlan(sub)) {
+        skippedCount++;
+        continue;
+      }
 
       await sub.update({
-        ends_at: newEndsAt,
+        ends_at: extendEndDate(sub.ends_at, numDays),
         is_active: true,
       });
       updatedCount++;
     }
 
     return NextResponse.json({
-      message: `Successfully extended ${updatedCount} subscription(s) by ${numDays} days.`,
+      message: `Extended ${updatedCount} subscription(s) by ${numDays} days.${skippedCount ? ` Skipped ${skippedCount} old plan(s) already replaced by a newer one.` : ''}`,
       updated_count: updatedCount,
+      skipped_count: skippedCount,
     });
   } catch (err) {
     console.error('Bulk extend error:', err);

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
+import { isRupeePayment } from '@/lib/utils/payments';
 import { Payment, Hospital, Subscription, sequelize } from '@/lib/db/models/index';
 
 // GET /api/provider/revenue — revenue intelligence and analytics
@@ -38,7 +39,7 @@ export async function GET(request) {
       monthlyMap[mKey] = { month: mKey, label: mLabel, total: 0, count: 0 };
     }
 
-    for (const p of allPayments) {
+    for (const p of allPayments.filter(isRupeePayment)) {
       const amt = parseFloat(p.amount) || 0;
       totalRevenue += amt;
 

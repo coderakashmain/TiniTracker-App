@@ -10,6 +10,7 @@ import {
   Payment,
   AppNotification,
 } from '@/lib/db/models/index';
+import { currentPlan } from '@/lib/utils/subscriptions';
 
 function escapeCsvValue(val) {
   if (val === null || val === undefined) return '""';
@@ -81,14 +82,14 @@ export async function GET(request) {
         {
           label: 'Subscription Plan',
           getValue: r => {
-            const sub = r.Subscriptions?.find(s => s.is_active) || r.Subscriptions?.[0];
+            const sub = currentPlan(r.Subscriptions);
             return sub?.plan ? sub.plan.toUpperCase() : 'NO PLAN';
           },
         },
         {
           label: 'Subscription Status',
           getValue: r => {
-            const sub = r.Subscriptions?.find(s => s.is_active) || r.Subscriptions?.[0];
+            const sub = currentPlan(r.Subscriptions);
             if (!sub) return 'NONE';
             if (!sub.is_active || (sub.ends_at && sub.ends_at < today)) return 'EXPIRED';
             return 'ACTIVE';
@@ -97,14 +98,14 @@ export async function GET(request) {
         {
           label: 'Start Date',
           getValue: r => {
-            const sub = r.Subscriptions?.find(s => s.is_active) || r.Subscriptions?.[0];
+            const sub = currentPlan(r.Subscriptions);
             return sub?.starts_at ? new Date(sub.starts_at).toLocaleDateString('en-IN') : 'N/A';
           },
         },
         {
           label: 'End Date / Renewal',
           getValue: r => {
-            const sub = r.Subscriptions?.find(s => s.is_active) || r.Subscriptions?.[0];
+            const sub = currentPlan(r.Subscriptions);
             return sub?.ends_at ? new Date(sub.ends_at).toLocaleDateString('en-IN') : 'N/A';
           },
         },
@@ -136,7 +137,8 @@ export async function GET(request) {
         { label: 'Hospital ID', getValue: r => r.hospital_id },
         { label: 'Hospital Name', getValue: r => r.Hospital?.name || 'Unknown' },
         { label: 'Plan', getValue: r => r.Subscription?.plan?.toUpperCase() || 'N/A' },
-        { label: 'Amount (INR)', getValue: r => Number(r.amount).toFixed(2) },
+        { label: 'Amount', getValue: r => Number(r.amount).toFixed(2) },
+        { label: 'Currency', getValue: r => r.currency || 'INR' },
         { label: 'Settlement Method', getValue: r => r.method?.toUpperCase() || 'OTHER' },
         { label: 'Reference / UTR / Cheque No', getValue: r => r.reference || 'N/A' },
         { label: 'Payment Date', getValue: r => r.payment_date ? new Date(r.payment_date).toLocaleDateString('en-IN') : 'N/A' },
@@ -188,7 +190,7 @@ export async function GET(request) {
           getValue: r => {
             if (!r.ends_at) return 'NORMAL';
             const diff = Math.ceil((new Date(r.ends_at).getTime() - new Date(today).getTime()) / (1000 * 60 * 60 * 24));
-            if (diff <= 0 || !r.is_active) return 'EXPIRED';
+            if (diff < 0 || !r.is_active) return 'EXPIRED';
             if (diff <= 7) return 'CRITICAL (≤7d)';
             if (diff <= 15) return 'HIGH (≤15d)';
             if (diff <= 30) return 'MEDIUM (≤30d)';

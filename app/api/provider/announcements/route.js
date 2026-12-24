@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
+import { handleApiError } from '@/lib/utils/validation';
+import { announcementTextProblem } from '@/lib/utils/announcements';
 import { sequelize, Announcement, Hospital, AppNotification } from '@/lib/db/models/index';
 
 // GET /api/provider/announcements — list all broadcasts & stats
@@ -57,6 +59,9 @@ export async function POST(request) {
     if (!message || !message.trim()) {
       return NextResponse.json({ error: 'Announcement message is required' }, { status: 400 });
     }
+
+    const problem = announcementTextProblem(title, message);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     if (!['info', 'warning', 'urgent'].includes(priority)) {
       return NextResponse.json({ error: 'priority must be info, warning, or urgent' }, { status: 400 });
@@ -147,7 +152,6 @@ export async function POST(request) {
       delivered_count: deliveredCount,
     }, { status: 201 });
   } catch (error) {
-    console.error('Error creating announcement:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return handleApiError(error, 'Failed to send announcement', '[POST /provider/announcements]');
   }
 }

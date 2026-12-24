@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
+import { isRupeePayment } from '@/lib/utils/payments';
 import {
   Hospital,
   User,
@@ -124,7 +125,7 @@ export async function GET(request) {
           subtype: 'payment_received',
           hospital: { id: p.hospital_id, name: p.Hospital?.name || `Hospital #${p.hospital_id}` },
           user: providerActor(p.recorded_by),
-          description: `Payment recorded: ₹${Number(p.amount).toLocaleString('en-IN')} via ${p.method || 'UPI'}`,
+          description: `Payment recorded: ${isRupeePayment(p) ? '₹' : `${p.currency} `}${Number(p.amount).toLocaleString('en-IN')} via ${p.method || 'UPI'}`,
           time: p.createdAt || p.payment_date,
         });
       }

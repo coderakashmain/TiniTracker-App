@@ -4,7 +4,7 @@ import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { Hospital, User, Patient, Subscription, sequelize } from '@/lib/db/models/index';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 import { getDefaultTrialDays } from '@/lib/services/platformSettings.service';
-import { normalizePlanKey, normalizeBillingCycle, PLAN_KEYS } from '@/lib/utils/plans';
+import { normalizePlanKey, normalizeBillingCycle, CYCLE_DAYS, PLAN_KEYS } from '@/lib/utils/plans';
 import { handleApiError } from '@/lib/utils/validation';
 
 // GET /api/provider/hospitals — list all hospitals with active subscription status and metrics
@@ -106,7 +106,16 @@ export async function POST(request) {
 
     const normalizedPlan = normalizePlanKey(plan);
     const normalizedCycle = normalizeBillingCycle(billing_cycle);
-    const trialDays = Number(trial_days) > 0 ? Number(trial_days) : await getDefaultTrialDays();
+
+    // With no length given, a trial uses the platform setting and a paid plan one billing cycle.
+    let trialDays;
+    if (trial_days === null || trial_days === undefined || trial_days === '') {
+      trialDays = normalizedPlan === 'free_trial' ? await getDefaultTrialDays() : CYCLE_DAYS[normalizedCycle];
+    } else {
+      trialDays = Number(trial_days);
+      if (!Number.isInteger(trialDays) || trialDays < 1 || trialDays > 3650)
+        return NextResponse.json({ error: 'Duration must be between 1 and 3650 days' }, { status: 400 });
+    }
 
     // Wrap hospital + admin user + subscription creation in a single transaction.
     // If any step fails (e.g. duplicate email), the entire operation is rolled back

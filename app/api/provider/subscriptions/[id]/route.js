@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { Subscription, Hospital } from '@/lib/db/models/index';
 import { normalizePlanKey, normalizeBillingCycle, PLAN_KEYS } from '@/lib/utils/plans';
+import { planDatesProblem } from '@/lib/utils/validation';
+import { extendEndDate, hasOtherActivePlan } from '@/lib/utils/subscriptions';
 
 // PATCH /api/provider/subscriptions/[id] — modify subscription
 export async function PATCH(request, { params }) {
@@ -32,13 +34,23 @@ export async function PATCH(request, { params }) {
     if (ends_at !== undefined) {
       updates.ends_at = ends_at;
     } else if (add_days !== undefined && Number(add_days) > 0) {
-      // An expired plan is extended from today, otherwise it would stay expired.
-      const today = new Date().toISOString().slice(0, 10);
-      const base = subscription.ends_at > today ? subscription.ends_at : today;
-      const newEnd = new Date(base);
-      newEnd.setUTCDate(newEnd.getUTCDate() + Number(add_days));
-      updates.ends_at = newEnd.toISOString().slice(0, 10);
+      updates.ends_at = extendEndDate(subscription.ends_at, add_days);
       updates.is_active = true;
+    }
+
+    if (updates.starts_at !== undefined || updates.ends_at !== undefined) {
+      const problem = planDatesProblem(
+        updates.starts_at ?? subscription.starts_at,
+        updates.ends_at ?? subscription.ends_at
+      );
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    }
+
+    // Switching an old plan back on must not leave the hospital with two active plans.
+    if (updates.is_active && !subscription.is_active && await hasOtherActivePlan(subscription)) {
+      return NextResponse.json({
+        error: 'This hospital already has a newer active plan. Change that one instead.',
+      }, { status: 409 });
     }
 
     await subscription.update(updates);

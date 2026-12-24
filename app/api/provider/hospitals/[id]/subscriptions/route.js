@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { Hospital, Subscription, sequelize } from '@/lib/db/models/index';
 import { normalizePlanKey, normalizeBillingCycle, PLAN_KEYS } from '@/lib/utils/plans';
-import { handleApiError } from '@/lib/utils/validation';
+import { handleApiError, indiaToday, planDatesProblem } from '@/lib/utils/validation';
 
 // POST /api/provider/hospitals/[id]/subscriptions — create/renew a subscription for a hospital
 export async function POST(request, { params }) {
@@ -17,6 +17,12 @@ export async function POST(request, { params }) {
       return NextResponse.json({ error: 'plan, starts_at, ends_at are required' }, { status: 400 });
     if (!PLAN_KEYS.includes(plan))
       return NextResponse.json({ error: `Invalid plan. Use: ${PLAN_KEYS.join(', ')}` }, { status: 400 });
+
+    const problem = planDatesProblem(starts_at, ends_at);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    // A new plan replaces the current one straight away, so it can't start later.
+    if (starts_at > indiaToday())
+      return NextResponse.json({ error: "Start date can't be in the future" }, { status: 400 });
 
     const hospital = await Hospital.findByPk(id);
     if (!hospital) return NextResponse.json({ error: 'Hospital not found' }, { status: 404 });
