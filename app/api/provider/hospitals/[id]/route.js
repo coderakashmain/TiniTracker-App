@@ -136,6 +136,12 @@ export async function DELETE(request, { params }) {
   const { admin, errorResponse } = await withProviderAuth(request);
   if (errorResponse) return errorResponse;
 
+  // Avoid the words the admin client treats as a lost session ("forbidden",
+  // "blocked", ...), or this refusal would sign the support user out.
+  if (admin.role !== 'superadmin') {
+    return NextResponse.json({ error: 'Only superadmins can delete hospitals' }, { status: 403 });
+  }
+
   const t = await sequelize.transaction();
   try {
     const { id } = await params;

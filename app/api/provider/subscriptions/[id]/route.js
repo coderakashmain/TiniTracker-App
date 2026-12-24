@@ -32,9 +32,12 @@ export async function PATCH(request, { params }) {
     if (ends_at !== undefined) {
       updates.ends_at = ends_at;
     } else if (add_days !== undefined && Number(add_days) > 0) {
-      const currentEnd = new Date(subscription.ends_at || Date.now());
-      currentEnd.setDate(currentEnd.getDate() + Number(add_days));
-      updates.ends_at = currentEnd.toISOString().slice(0, 10);
+      // An expired plan is extended from today, otherwise it would stay expired.
+      const today = new Date().toISOString().slice(0, 10);
+      const base = subscription.ends_at > today ? subscription.ends_at : today;
+      const newEnd = new Date(base);
+      newEnd.setUTCDate(newEnd.getUTCDate() + Number(add_days));
+      updates.ends_at = newEnd.toISOString().slice(0, 10);
       updates.is_active = true;
     }
 

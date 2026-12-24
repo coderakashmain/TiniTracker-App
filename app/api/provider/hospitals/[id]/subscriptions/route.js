@@ -11,7 +11,7 @@ export async function POST(request, { params }) {
 
   try {
     const { id } = await params;
-    const { plan, billing_cycle = 'monthly', starts_at, ends_at, notes } = await request.json();
+    const { plan, billing_cycle = 'monthly', starts_at, ends_at, carry_over = true, notes } = await request.json();
 
     if (!plan || !starts_at || !ends_at)
       return NextResponse.json({ error: 'plan, starts_at, ends_at are required' }, { status: 400 });
@@ -25,7 +25,27 @@ export async function POST(request, { params }) {
     // left with zero active subscriptions if the CREATE fails.
     const t = await sequelize.transaction();
     let subscription;
+    let carriedDays = 0;
+    let finalEndsAt = ends_at;
     try {
+      // Renewing early must not cost the hospital the days it still has: add
+      // whatever is left on the running plan to the new end date.
+      if (carry_over) {
+        const today = new Date().toISOString().slice(0, 10);
+        const current = await Subscription.findOne({
+          where: { hospital_id: id, is_active: true },
+          order: [['ends_at', 'DESC']],
+          transaction: t,
+        });
+        const from = starts_at > today ? starts_at : today;
+        if (current && current.ends_at > from) {
+          carriedDays = Math.round((Date.parse(current.ends_at) - Date.parse(from)) / 86400000);
+          const end = new Date(ends_at);
+          end.setUTCDate(end.getUTCDate() + carriedDays);
+          finalEndsAt = end.toISOString().slice(0, 10);
+        }
+      }
+
       // Deactivate any currently active subscriptions for this hospital
       await Subscription.update(
         { is_active: false },
@@ -37,7 +57,7 @@ export async function POST(request, { params }) {
         plan:          normalizePlanKey(plan),
         billing_cycle: normalizeBillingCycle(billing_cycle),
         starts_at,
-        ends_at,
+        ends_at:       finalEndsAt,
         is_active:     true,
         notes:         notes || null,
         created_by:    admin.id,
@@ -52,6 +72,8 @@ export async function POST(request, { params }) {
     return NextResponse.json({
       message:         'Subscription created',
       subscription_id: subscription.id,
+      ends_at:         finalEndsAt,
+      carried_days:    carriedDays,
     }, { status: 201 });
   } catch (err) {
     return handleApiError(err, 'Failed to create subscription', '[POST /provider/hospitals/[id]/subscriptions]');
