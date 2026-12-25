@@ -502,10 +502,29 @@ p { color: var(--color-text-muted); line-height: 1.6; }
 }
 
 @media (max-width: 768px) {
-  .new-topbar { padding: 12px 16px; }
-  .new-topbar-search { min-width: 150px; }
+  /* One row: menu, page name, search, bell and register. The rest is in the menu. */
+  .new-topbar { padding: 10px 12px; gap: 10px; min-height: 60px; flex-wrap: nowrap; }
+  .new-topbar .hamburger-btn { width: 40px; height: 40px; flex-shrink: 0; }
+  .new-topbar-title { flex: 1 1 auto; }
+  .new-topbar-bell-wrapper { position: static; }
+  .new-topbar .bell-dropdown { right: 12px; width: min(340px, calc(100vw - 24px)); }
+  .new-topbar-heading { font-size: 1.125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .new-topbar-sub,
+  .new-topbar-search-text,
+  .new-topbar-theme-btn,
+  .new-topbar-hospital-wrapper,
+  .new-topbar .topbar-upgrade-btn,
   .new-topbar-register-btn span { display: none; }
-  .new-topbar-register-btn { padding: 0 12px; min-width: 38px; }
+  .new-topbar-actions { flex-wrap: nowrap; flex-shrink: 0; gap: 8px; }
+  .new-topbar-search,
+  .new-topbar-icon-btn,
+  .new-topbar-register-btn { width: 40px; height: 40px; min-width: 0; padding: 0; justify-content: center; }
+}
+
+.sidebar-phone-only { display: none; }
+.sidebar-phone-only button.nav-item { width: 100%; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+@media (max-width: 768px) {
+  .sidebar-phone-only { display: block; }
 }
 
 /* Existing utility and theme classes */

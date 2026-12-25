@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   ShieldCheck, Clock, Building2, Plus, Trash2, X,
   Save, RefreshCw, Users, Activity, CreditCard, Search,
@@ -15,7 +16,6 @@ import ActivityLogsTab from '@/components/settings/ActivityLogsTab';
 import HospitalSettingsTab from '@/components/settings/HospitalSettingsTab';
 import SubscriptionTab from '@/components/settings/SubscriptionTab';
 
-const VALID_TABS = ['roles', 'staff', 'activity', 'system', 'hospital', 'subscription'];
 const TAB_ALIASES = { batch: 'system', logs: 'activity' };
 
 const SECTIONS = [
@@ -99,44 +99,24 @@ export default function SettingsPage() {
     });
   }, [user, isAdminUser]);
 
-  const [activeTab, setActiveTab] = useState('roles');
+  // The open tab lives in the address (?tab=…), so links to a tab work from anywhere.
+  const requestedTab = useSearchParams().get('tab');
+  const tabKey = TAB_ALIASES[requestedTab] || requestedTab;
+  const activeTab = visibleSections.some((s) => s.key === tabKey) ? tabKey : visibleSections[0]?.key;
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
 
+  // On a phone the tabs don't all fit: keep the open one in sight.
+  const navRef = useRef(null);
   useEffect(() => {
-    function syncFromUrl() {
-      const params = new URLSearchParams(window.location.search);
-      const rawTab = params.get('tab');
-      const tabParam = TAB_ALIASES[rawTab] || rawTab;
-      if (tabParam && VALID_TABS.includes(tabParam)) {
-        setActiveTab(tabParam);
-      }
-    }
-    const timer = setTimeout(syncFromUrl, 0);
-    window.addEventListener('popstate', syncFromUrl);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('popstate', syncFromUrl);
-    };
-  }, []);
+    const nav = navRef.current;
+    const tab = nav?.querySelector("[aria-current='true']");
+    if (tab) nav.scrollTo({ left: tab.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2 });
+  }, [activeTab, loading]);
 
-  useEffect(() => {
-    if (visibleSections.length > 0) {
-      const isCurrentTabVisible = visibleSections.some((s) => s.key === activeTab);
-      if (!isCurrentTabVisible) {
-        setActiveTab(visibleSections[0].key);
-      }
-    }
-  }, [visibleSections, activeTab]);
-
-  function handleTabChange(tabKey) {
-    setActiveTab(tabKey);
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.searchParams.set('tab', tabKey);
-      window.history.replaceState({}, '', url.toString());
-    }
+  function handleTabChange(key) {
+    window.history.replaceState(null, '', `?tab=${key}`);
   }
 
   function showToast(type, title, message) {
@@ -349,10 +329,11 @@ export default function SettingsPage() {
       const res = await api.post('/notifications/cron');
       const r = res.data.result || {};
       setCronResult(r);
+      const sent = (r.reminder_7d || 0) + (r.reminder_1d || 0) + (r.reminder_today || 0);
       showToast(
-        'success',
+        r.failed ? 'error' : 'success',
         'Batch Executed',
-        `Processed: ${(r.reminder_7d || 0) + (r.reminder_1d || 0) + (r.reminder_today || 0)} reminders, ${r.missed || 0} missed flagged.`
+        `Processed: ${sent} reminders, ${r.missed || 0} missed flagged${r.failed ? `, ${r.failed} messages failed` : ''}.`
       );
     } catch (err) {
       showToast('error', 'Batch Execution Failed', err.response?.data?.error || 'Failed to run batch');
@@ -415,7 +396,7 @@ export default function SettingsPage() {
 
       <div className="settings-grid">
         {/* ── Settings navigation ─────────────────────────────────────────── */}
-        <aside className="settings-nav" aria-label="Settings sections">
+        <aside className="settings-nav" ref={navRef} aria-label="Settings sections">
           {visibleSections.map((section) => {
             const Icon = section.icon;
             const isActive = activeTab === section.key;

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { sequelize, Patient, PatientStage, StageTemplate, Hospital, PatientHistory } from '@/lib/db/models/index';
-import { canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
+import { canAccessPatientAsync, doctorStageType, hasPermission } from '@/lib/utils/rbac';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { planEddUpdate, saveEddUpdate, notifyEddUpdate } from '@/lib/services/edd.service';
 import { recalculateOnDobChange } from '@/lib/services/stage.service';
@@ -57,8 +57,14 @@ export async function GET(request, { params }) {
     // Doctors can only access patient types they are permitted to view.
     if (!(await canAccessPatientAsync(user, patient.patient_type)))
       return NextResponse.json({ error: 'Access denied — patient type mismatch' }, { status: 403 });
-    return NextResponse.json(patient);
+
+    // A doctor gets the visits of their own department only, like the stages list.
+    const stageType = (await hasPermission(user, 'patients.view_all_types')) ? null : doctorStageType(user);
+    const data = patient.toJSON();
+    if (stageType) data.stages = data.stages.filter((s) => s.template?.type === stageType);
+    return NextResponse.json(data);
   } catch (err) {
+    console.error('Fetch patient error:', err);
     return NextResponse.json({ error: 'Failed to fetch patient' }, { status: 500 });
   }
 }

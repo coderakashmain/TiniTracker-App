@@ -2,9 +2,10 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  Home, Users, Bell, LogOut, Settings,
+  Home, Users, Bell, LogOut, Settings, Moon, Sun, Zap,
 } from 'lucide-react';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
+import { useThemeStore } from '@/store/themeStore';
 
 const navItems = [
   { to: '/dashboard',     icon: Home,     label: 'Dashboard' },
@@ -20,6 +21,8 @@ export default function Sidebar({ isOpen, onClose }) {
   const { user, logout } = useAuthStore();
   const router           = useRouter();
   const pathname         = usePathname();
+  const { theme, toggleTheme } = useThemeStore();
+  const isDark = theme === 'dark';
 
   async function handleLogout() {
     await logout();
@@ -32,6 +35,7 @@ export default function Sidebar({ isOpen, onClose }) {
 
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin';
   const canViewSettings = hasUserPermission(user, 'settings.view');
+  const plan = user?.subscription;
 
   function displayRole(role) {
     if (role === 'superadmin') return 'Admin';
@@ -112,6 +116,24 @@ export default function Sidebar({ isOpen, onClose }) {
             ))}
           </>
         )}
+
+        {/* On a phone these don't fit in the top bar */}
+        <div className="sidebar-phone-only">
+          {isAdmin && plan?.is_trial && (
+            <Link href="/settings?tab=subscription" className="nav-item" onClick={onClose}>
+              <div className="nav-item-icon-wrap"><Zap size={20} strokeWidth={2} /></div>
+              <span className="nav-item-label">
+                Upgrade plan{plan.days_remaining != null ? ` (${plan.days_remaining}d)` : ''}
+              </span>
+            </Link>
+          )}
+          <button type="button" className="nav-item" onClick={toggleTheme}>
+            <div className="nav-item-icon-wrap">
+              {isDark ? <Sun size={20} strokeWidth={2} /> : <Moon size={20} strokeWidth={2} />}
+            </div>
+            <span className="nav-item-label">{isDark ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+        </div>
       </nav>
 
       {/* Decorative Promo Card */}

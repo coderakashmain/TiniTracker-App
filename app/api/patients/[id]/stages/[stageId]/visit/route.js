@@ -4,7 +4,7 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate, PatientHistory, Hospital } from '@/lib/db/models/index';
 import { sendWhatsApp } from '@/lib/services/whatsapp.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
-import { hasPermission, canAccessPatientAsync } from '@/lib/utils/rbac';
+import { hasPermission, canAccessPatientAsync, canChangeStageAsync } from '@/lib/utils/rbac';
 import { todayDateOnly } from '@/lib/utils/dates';
 import { dateProblem, visitRange } from '@/lib/utils/patientRules';
 
@@ -36,6 +36,12 @@ export async function PUT(request, { params }) {
     });
     if (!stage) return NextResponse.json({ error: 'Stage not found' }, { status: 404 });
 
+    const template = await StageTemplate.findByPk(stage.stage_template_id);
+    if (!template) return NextResponse.json({ error: 'Stage template not found' }, { status: 400 });
+    if (!(await canChangeStageAsync(user, template.type))) {
+      return NextResponse.json({ error: 'Access denied — this visit belongs to the other department' }, { status: 403 });
+    }
+
     // ── Stage-status guards ──────────────────────────────────────────────
     if (stage.status === 'visited') {
       return NextResponse.json({ error: 'This stage has already been marked as visited' }, { status: 409 });
@@ -44,9 +50,6 @@ export async function PUT(request, { params }) {
     if (['missed', 'skipped'].includes(stage.status) && (!correction_reason || !String(correction_reason).trim())) {
       return NextResponse.json({ error: `A correction reason is required to mark a ${stage.status} stage as visited` }, { status: 400 });
     }
-
-    const template = await StageTemplate.findByPk(stage.stage_template_id);
-    if (!template) return NextResponse.json({ error: 'Stage template not found' }, { status: 400 });
 
     // A plain visit would leave the baby and the vaccine schedule out.
     if (template.stage_code === 'DELIVERY') {

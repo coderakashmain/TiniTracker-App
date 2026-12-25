@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import './settings.css';
 
 export const metadata = {
@@ -6,5 +7,5 @@ export const metadata = {
 };
 
 export default function SettingsLayout({ children }) {
-  return children;
+  return <Suspense>{children}</Suspense>;
 }

@@ -21,7 +21,7 @@ const PAGE_TITLES = {
   '/settings':      'Admin & System Settings',
 };
 
-const SETTINGS_ROUTES = ['/hospitals', '/staff', '/settings', '/activity'];
+const SETTINGS_ROUTES = ['/hospitals', '/staff', '/settings'];
 
 const BYPASS_ROUTES = ['/login', '/register', '/setup', '/change-password', '/provider'];
 

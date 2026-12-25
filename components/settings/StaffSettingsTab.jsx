@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   Users, Plus, X, Search, ChevronLeft, ChevronRight,
   RefreshCw, Calendar, Eye, EyeOff, AlertCircle,
-  ChevronDown, UserPlus, Pencil, Check,
+  ChevronDown, UserPlus, Pencil, Check, Power,
 } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
@@ -428,6 +428,56 @@ function EditStaffModal({ staffMember, onClose, onSuccess, availableRoles = [] }
   );
 }
 
+/* ── Switch an account off or on ── */
+function SwitchStaffModal({ staffMember, onClose, onSuccess }) {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const turnOn = Boolean(staffMember.is_blocked);
+
+  async function confirm() {
+    setLoading(true);
+    setError('');
+    try {
+      await api.put(`/auth/staff/${staffMember.id}`, { active: turnOn });
+      onSuccess(staffMember.name, turnOn);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not change this account');
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="sv-modal-overlay" onClick={(e) => e.target === e.currentTarget && !loading && onClose()}>
+      <div className="dlg dlg-small" role="dialog" aria-modal="true" aria-labelledby="dlg-switch-staff-title">
+        <div className="dlg-form">
+          <div className="dlg-head">
+            <h2 className="dlg-title" id="dlg-switch-staff-title">
+              {turnOn ? 'Switch on' : 'Switch off'} {staffMember.name}?
+            </h2>
+            <button type="button" className="close-x" onClick={onClose} disabled={loading} aria-label="Close">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="dlg-body">
+            {error && <div className="form-summary" role="alert">{error}</div>}
+            <p className="dlg-plan-note">
+              {turnOn
+                ? 'They can sign in again with their old password.'
+                : 'They are signed out at once and can’t sign in any more. Their name stays on everything they recorded, and you can switch them on again later.'}
+            </p>
+          </div>
+          <div className="dlg-foot">
+            <button type="button" className="btn btn-outline" onClick={onClose} disabled={loading}>Cancel</button>
+            <button type="button" className={`btn ${turnOn ? 'btn-primary' : 'btn-danger'}`} onClick={confirm} disabled={loading}>
+              {loading ? 'Saving...' : turnOn ? 'Switch on' : 'Switch off'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ── Main Staff Component ── */
 export default function StaffSettingsTab() {
   const { user } = useAuthStore();
@@ -443,6 +493,7 @@ export default function StaffSettingsTab() {
   const [refreshing, setRefreshing] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingStaff, setEditingStaff] = useState(null);
+  const [switchingStaff, setSwitchingStaff] = useState(null);
   const [toast, setToast] = useState(null);
   const [availableRoles, setAvailableRoles] = useState([]);
 
@@ -556,6 +607,13 @@ export default function StaffSettingsTab() {
   function handleStaffUpdated(updated) {
     setEditingStaff(null);
     setToast({ type: 'success', message: `Staff member "${updated.name}" details updated successfully.` });
+    fetchSummary();
+    load();
+  }
+
+  function handleStaffSwitched(name, isOn) {
+    setSwitchingStaff(null);
+    setToast({ type: 'success', message: isOn ? `${name} can sign in again.` : `${name} is switched off and can’t sign in any more.` });
     fetchSummary();
     load();
   }
@@ -699,9 +757,10 @@ export default function StaffSettingsTab() {
                     border: '#cbd5e1',
                   };
                   const isCurrentUser = user?.id === member.id;
+                  const suspendedByPlatform = member.is_blocked && member.blocked_by !== 'hospital';
 
                   return (
-                    <tr key={member.id}>
+                    <tr key={member.id} className={member.is_blocked ? 'is-off' : undefined}>
                       <td className="c-staff">
                         <div className="p-cell">
                           <span className={`avatar-sm ${avatarClass(member.role)}`} aria-hidden="true">
@@ -711,6 +770,11 @@ export default function StaffSettingsTab() {
                             <div className="p-name">
                               {member.name}
                               {isCurrentUser && <span className="chip" style={{ marginLeft: 7, padding: '3px 6px', fontSize: 9.5 }}>You</span>}
+                              {member.is_blocked && (
+                                <span className="chip chip-warn" style={{ marginLeft: 7, padding: '3px 6px', fontSize: 9.5 }}>
+                                  {suspendedByPlatform ? 'Suspended by TiniTraker' : 'Switched off'}
+                                </span>
+                              )}
                             </div>
                             <div className="p-sub">{member.email}</div>
                           </div>
@@ -734,15 +798,28 @@ export default function StaffSettingsTab() {
                       {canEditStaff && (
                         <td className="c-act" style={{ textAlign: 'right' }}>
                           {(member.role !== 'admin' || user?.role === 'admin') && (
-                            <button
-                              type="button"
-                              className="linkbtn"
-                              onClick={() => setEditingStaff(member)}
-                              title={`Edit ${member.name}`}
-                            >
-                              <Pencil size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
-                              Edit
-                            </button>
+                            <div className="row-acts">
+                              <button
+                                type="button"
+                                className="linkbtn"
+                                onClick={() => setEditingStaff(member)}
+                                title={`Edit ${member.name}`}
+                              >
+                                <Pencil size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
+                                Edit
+                              </button>
+                              {!isCurrentUser && !suspendedByPlatform && (
+                                <button
+                                  type="button"
+                                  className={`linkbtn${member.is_blocked ? '' : ' danger'}`}
+                                  onClick={() => setSwitchingStaff(member)}
+                                  title={`${member.is_blocked ? 'Switch on' : 'Switch off'} ${member.name}`}
+                                >
+                                  <Power size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
+                                  {member.is_blocked ? 'Switch on' : 'Switch off'}
+                                </button>
+                              )}
+                            </div>
                           )}
                         </td>
                       )}
@@ -796,6 +873,14 @@ export default function StaffSettingsTab() {
           onClose={() => setShowModal(false)}
           onSuccess={handleStaffCreated}
           availableRoles={availableRoles}
+        />
+      )}
+
+      {switchingStaff && canEditStaff && (
+        <SwitchStaffModal
+          staffMember={switchingStaff}
+          onClose={() => setSwitchingStaff(null)}
+          onSuccess={handleStaffSwitched}
         />
       )}
 

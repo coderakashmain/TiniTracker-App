@@ -14,6 +14,7 @@ import {
   Role,
   RolePermission,
   AppNotification,
+  AppNotificationRead,
   SubscriptionRequest,
   ProviderNotification,
   Announcement,
@@ -230,6 +231,8 @@ export async function DELETE(request, { params }) {
     });
 
     // 6. Delete Users
+    const users = await User.findAll({ where: { hospital_id: id }, attributes: ['id'], transaction: t });
+    await AppNotificationRead.destroy({ where: { user_id: users.map((u) => u.id) }, transaction: t });
     await User.destroy({ where: { hospital_id: id }, transaction: t });
 
     // 7. Delete Hospital itself

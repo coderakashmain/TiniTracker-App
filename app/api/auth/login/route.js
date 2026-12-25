@@ -6,6 +6,7 @@ import { getPlatformSettings } from '@/lib/services/platformSettings.service';
 import { getUserPermissions, isAdmin } from '@/lib/utils/rbac';
 import { hasLivePlan } from '@/lib/utils/subscriptions';
 import { signUserToken, setSessionCookie } from '@/lib/utils/session';
+import { userBlockedMessage } from '@/lib/utils/accountStatus';
 import { checkLoginAttempts } from '@/lib/middleware/rateLimiter';
 import { getClientIp } from '@/lib/utils/clientIp';
 
@@ -22,7 +23,8 @@ export async function POST(request) {
       }, { status: 503 });
     }
 
-    const { email, password } = await request.json();
+    const { email, password, remember: rememberMe } = await request.json();
+    const remember = rememberMe !== false;
     if (!email || !password)
       return NextResponse.json({ error: 'Email/Username and password required' }, { status: 400 });
 
@@ -64,7 +66,7 @@ export async function POST(request) {
     if (user.is_blocked) {
       return NextResponse.json({
         error:   'user_blocked',
-        message: 'Your user account has been suspended by the platform administrator. Please contact support.',
+        message: userBlockedMessage(user),
       }, { status: 403 });
     }
 
@@ -80,7 +82,7 @@ export async function POST(request) {
     }
     // ─────────────────────────────────────────────────────────────────────────
 
-    const token = signUserToken(user);
+    const token = signUserToken(user, { remember });
 
     const permissions = await getUserPermissions(user);
 
@@ -103,7 +105,7 @@ export async function POST(request) {
       }
     });
 
-    setSessionCookie(res, token);
+    setSessionCookie(res, token, { remember });
 
     return res;
 

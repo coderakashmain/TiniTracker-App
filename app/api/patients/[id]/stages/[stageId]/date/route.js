@@ -4,7 +4,7 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate, PatientHistory, Hospital } from '@/lib/db/models/index';
 import { sendWhatsApp } from '@/lib/services/whatsapp.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
-import { hasPermission, canAccessPatientAsync } from '@/lib/utils/rbac';
+import { hasPermission, canAccessPatientAsync, canChangeStageAsync } from '@/lib/utils/rbac';
 import { dateProblem, rescheduleRange } from '@/lib/utils/patientRules';
 
 // PUT /api/patients/[id]/stages/[stageId]/date  — override date
@@ -38,6 +38,9 @@ export async function PUT(request, { params }) {
       include: [{ model: StageTemplate, as: 'template' }]
     });
     if (!stage) return NextResponse.json({ error: 'Stage not found' }, { status: 404 });
+    if (!(await canChangeStageAsync(user, stage.template?.type))) {
+      return NextResponse.json({ error: 'Access denied — this visit belongs to the other department' }, { status: 403 });
+    }
 
     // Visited stages must not be silently rescheduled; a dedicated correction
     // flow would be required to reopen them.
@@ -190,6 +193,9 @@ export async function DELETE(request, { params }) {
       include: [{ model: StageTemplate, as: 'template' }]
     });
     if (!stage) return NextResponse.json({ error: 'Stage not found' }, { status: 404 });
+    if (!(await canChangeStageAsync(user, stage.template?.type))) {
+      return NextResponse.json({ error: 'Access denied — this visit belongs to the other department' }, { status: 403 });
+    }
 
     if (stage.status === 'visited') {
       return NextResponse.json({

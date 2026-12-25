@@ -8,6 +8,7 @@ import { hasPermission, isValidHospitalRole, canManageRole } from '@/lib/utils/r
 import { emailProblem, passwordProblem } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
 import { planLimitProblem } from '@/lib/utils/subscriptions';
+import { BLOCKED_BY_HOSPITAL } from '@/lib/utils/accountStatus';
 
 // GET /api/auth/staff/[id]
 export async function GET(request, { params }) {
@@ -67,7 +68,7 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: 'You cannot edit someone who has more access than you' }, { status: 403 });
     }
 
-    const { name, email, role, password } = await request.json();
+    const { name, email, role, password, active } = await request.json();
 
     // Update name
     if (name !== undefined && name !== targetUser.name) {
@@ -110,6 +111,20 @@ export async function PUT(request, { params }) {
       targetUser.role = role;
     }
 
+    // Switch the account off or on. Off ends every open session at once, and the
+    // person's name stays on everything they recorded.
+    const wasBlocked = Boolean(targetUser.is_blocked);
+    if (active !== undefined && Boolean(active) === wasBlocked) {
+      if (isSelf) {
+        return NextResponse.json({ error: 'You cannot switch off your own account' }, { status: 409 });
+      }
+      if (wasBlocked && targetUser.blocked_by !== BLOCKED_BY_HOSPITAL) {
+        return NextResponse.json({ error: 'TiniTraker suspended this account. Please contact support.' }, { status: 403 });
+      }
+      targetUser.is_blocked = !active;
+      targetUser.blocked_by = active ? null : BLOCKED_BY_HOSPITAL;
+    }
+
     // Update password (optional)
     if (password !== undefined && password !== null && password !== '') {
       const problem = passwordProblem(password);
@@ -120,11 +135,17 @@ export async function PUT(request, { params }) {
       if (!isSelf) targetUser.force_password_change = true;
     }
 
-    // A hospital must always keep one admin who can sign in. The hospital row is
-    // locked so two admins can't step down at the same moment.
+    // A hospital must always keep one admin who can sign in, and its plan limits
+    // the staff accounts in use (admins are not counted). The hospital row is
+    // locked so two changes at the same moment can't get around either rule.
+    const isBlocked = Boolean(targetUser.is_blocked);
+    const losesAdmin = previousRole === 'admin' && !wasBlocked && (targetUser.role !== 'admin' || isBlocked);
+    const addsStaff = (targetUser.role !== 'admin' && !isBlocked) && (previousRole === 'admin' || wasBlocked);
     const problem = await sequelize.transaction(async (t) => {
-      if (previousRole === 'admin' && targetUser.role !== 'admin') {
+      if (losesAdmin || addsStaff) {
         await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+      }
+      if (losesAdmin) {
         const otherAdmins = await User.count({
           where: {
             hospital_id: user.hospital_id,
@@ -135,7 +156,8 @@ export async function PUT(request, { params }) {
           transaction: t,
         });
         if (otherAdmins === 0) return 'This is the only admin of the hospital. Make someone else an admin first.';
-        // Admins are not counted in the plan's staff accounts, so this adds one.
+      }
+      if (addsStaff) {
         const planProblem = await planLimitProblem(user.hospital_id, 'staff', { transaction: t });
         if (planProblem) return planProblem;
       }
@@ -149,11 +171,15 @@ export async function PUT(request, { params }) {
       name: targetUser.name,
       email: targetUser.email,
       role: targetUser.role,
+      is_blocked: isBlocked,
       hospital_id: targetUser.hospital_id,
       updatedAt: targetUser.updatedAt
     });
     // Changing your own password here keeps you signed in on this device.
-    if (isSelf && password) setSessionCookie(res, signUserToken(targetUser));
+    if (isSelf && password) {
+      const remember = user.sessionRemembered;
+      setSessionCookie(res, signUserToken(targetUser, { remember }), { remember });
+    }
     return res;
   } catch (err) {
     if (err.name === 'SequelizeUniqueConstraintError') {

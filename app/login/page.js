@@ -417,7 +417,7 @@ function LoginForm() {
     }
     setLoading(true); setError('');
     try {
-      const res = await api.post('/auth/login', { email: identifier.trim(), password });
+      const res = await api.post('/auth/login', { email: identifier.trim(), password, remember: rememberMe });
       if (typeof window !== 'undefined') {
         if (rememberMe) {
           localStorage.setItem('tinitraker_remembered_identifier', identifier.trim());

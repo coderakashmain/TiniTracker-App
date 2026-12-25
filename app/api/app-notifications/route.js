@@ -1,19 +1,14 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { AppNotification } from '@/lib/db/models/index';
+import { listNotifs } from '@/lib/services/appNotif.service';
 
-// ── GET /api/app-notifications — last 40 notifications for the logged-in hospital
+// ── GET /api/app-notifications — the last 40 notifications this person may see
 export async function GET(request) {
   const { user, errorResponse } = await withAuth(request);
   if (errorResponse) return errorResponse;
 
   try {
-    const items = await AppNotification.findAll({
-      where:  { hospital_id: user.hospital_id },
-      order:  [['createdAt', 'DESC']],
-      limit:  40,
-    });
-    return NextResponse.json({ notifications: items });
+    return NextResponse.json({ notifications: await listNotifs(user, 40) });
   } catch (err) {
     console.error('AppNotif list error:', err);
     return NextResponse.json({ error: 'Failed to fetch notifications' }, { status: 500 });

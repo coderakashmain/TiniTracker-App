@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { AppNotification } from '@/lib/db/models/index';
+import { countUnread } from '@/lib/services/appNotif.service';
 
 // GET /api/app-notifications/unread-count
 export async function GET(request) {
@@ -8,11 +8,9 @@ export async function GET(request) {
   if (errorResponse) return errorResponse;
 
   try {
-    const count = await AppNotification.count({
-      where: { hospital_id: user.hospital_id, is_read: false },
-    });
-    return NextResponse.json({ count });
+    return NextResponse.json({ count: await countUnread(user) });
   } catch (err) {
+    console.error('AppNotif unread count error:', err);
     return NextResponse.json({ error: 'Failed to count unread' }, { status: 500 });
   }
 }

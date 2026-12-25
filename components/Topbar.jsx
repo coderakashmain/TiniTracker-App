@@ -55,7 +55,7 @@ function timeAgo(dateStr) {
 const QUICK_LINKS_BASE = [
   { label: 'Dashboard',        path: '/dashboard',     icon: Home,          hint: 'Overview & key stats' },
   { label: 'Patients',         path: '/patients',      icon: Users,         hint: 'Full patients list' },
-  { label: 'Register Patient', path: '/register',      icon: UserPlus,      hint: 'New patient intake form' },
+  { label: 'Register Patient', action: 'register',   icon: UserPlus,      hint: 'New patient intake form' },
   { label: 'Schedules & Reminders', path: '/notifications', icon: Bell,     hint: 'WhatsApp reminder register' },
   { label: 'Activity Logs',    path: '/activity',      icon: ClipboardList, hint: 'Complete audit trail' },
 ];
@@ -80,6 +80,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
   const inputRef    = useRef(null);
   const listRef     = useRef(null);
   const router      = useRouter();
+  const openRegisterPatient = useUiStore((s) => s.openRegisterPatient);
   const debounceRef = useRef(null);
 
   const canViewPatients = hasUserPermission(user, 'patients.view');
@@ -94,9 +95,9 @@ function SpotlightModal({ onClose, isAdmin, user }) {
 
   const baseLinks = QUICK_LINKS_BASE.filter(l => {
     if (l.path === '/patients' && !canViewPatients) return false;
-    if (l.path === '/register' && !canCreatePatient) return false;
+    if (l.action === 'register' && !canCreatePatient) return false;
     if (l.path === '/notifications' && !canViewNotifs) return false;
-    if (l.path === '/activity' && (!canViewSettings || !canViewLogs)) return false;
+    if (l.path === '/activity' && !canViewLogs) return false;
     return true;
   });
 
@@ -121,7 +122,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
     ? quickLinks.filter(l =>
         l.label.toLowerCase().includes(qLower) ||
         l.hint.toLowerCase().includes(qLower) ||
-        l.path.toLowerCase().includes(qLower)
+        l.path?.toLowerCase().includes(qLower)
       )
     : [];
 
@@ -174,7 +175,15 @@ function SpotlightModal({ onClose, isAdmin, user }) {
   }
 
   function handleSelectPatient(p) { router.push(`/patients/${p.id}`); onClose(); }
-  function handleSelectLink(path)  { router.push(path); onClose(); }
+  function handleSelectLink(link) {
+    if (link.action === 'register') openRegisterPatient();
+    else router.push(link.path);
+    onClose();
+  }
+  function viewAllPatients() {
+    router.push(`/patients?search=${encodeURIComponent(query.trim())}`);
+    onClose();
+  }
   function handleSelectStaff(s)    { router.push(`/settings?tab=staff`); onClose(); }
 
   // Keyboard nav items list
@@ -206,14 +215,13 @@ function SpotlightModal({ onClose, isAdmin, user }) {
       const current = flatItems[activeIdx];
       if (current) {
         if (current.type === 'link') {
-          handleSelectLink(current.data.path);
+          handleSelectLink(current.data);
         } else if (current.type === 'staff') {
           handleSelectStaff(current.data);
         } else if (current.type === 'patient') {
           handleSelectPatient(current.data);
         } else if (current.type === 'view_all_patients') {
-          router.push(`/patients?search=${encodeURIComponent(query)}`);
-          onClose();
+          viewAllPatients();
         }
       }
     }
@@ -268,9 +276,9 @@ function SpotlightModal({ onClose, isAdmin, user }) {
                 const Icon = link.icon;
                 return (
                   <button
-                    key={link.path}
+                    key={link.label}
                     className={`sp-item${activeIdx === i ? ' active' : ''}`}
-                    onClick={() => handleSelectLink(link.path)}
+                    onClick={() => handleSelectLink(link)}
                     onMouseEnter={() => setActiveIdx(i)}
                   >
                     <div className="sp-item-icon-wrap">
@@ -280,7 +288,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
                       <span className="sp-item-label">{link.label}</span>
                       <span className="sp-item-hint">{link.hint}</span>
                     </div>
-                    <span className="sp-item-path">{link.path}</span>
+                    {link.path && <span className="sp-item-path">{link.path}</span>}
                   </button>
                 );
               })}
@@ -295,13 +303,13 @@ function SpotlightModal({ onClose, isAdmin, user }) {
                 <>
                   <div className="spotlight-section-label">Navigation & Settings</div>
                   {matchingLinks.map((link) => {
-                    const itemIdx = flatItems.findIndex(it => it.type === 'link' && it.data.path === link.path);
+                    const itemIdx = flatItems.findIndex(it => it.type === 'link' && it.data === link);
                     const Icon = link.icon;
                     return (
                       <button
-                        key={link.path}
+                        key={link.label}
                         className={`sp-item${activeIdx === itemIdx ? ' active' : ''}`}
-                        onClick={() => handleSelectLink(link.path)}
+                        onClick={() => handleSelectLink(link)}
                         onMouseEnter={() => setActiveIdx(itemIdx)}
                       >
                         <div className="sp-item-icon-wrap">
@@ -311,7 +319,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
                           <span className="sp-item-label">{link.label}</span>
                           <span className="sp-item-hint">{link.hint}</span>
                         </div>
-                        <span className="sp-item-path">{link.path}</span>
+                        {link.path && <span className="sp-item-path">{link.path}</span>}
                       </button>
                     );
                   })}
@@ -387,7 +395,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
                     return (
                       <button
                         className={`sp-item sp-view-all${activeIdx === viewAllIdx ? ' active' : ''}`}
-                        onClick={() => { router.push(`/patients?search=${encodeURIComponent(query)}`); onClose(); }}
+                        onClick={viewAllPatients}
                         onMouseEnter={() => setActiveIdx(viewAllIdx)}
                       >
                         <div className="sp-item-icon-wrap">
@@ -446,7 +454,8 @@ function SearchTrigger({ onClick }) {
 
 /* ── Bell Dropdown ───────────────────────────────────────────── */
 function BellDropdown({ onClose }) {
-  const { notifications, loading, fetchNotifications, markAllRead, markOneRead } = useNotifStore();
+  const { notifications, unreadCount, loading, fetchNotifications, markAllRead, markOneRead } = useNotifStore();
+  const canViewLogs = useAuthStore((s) => hasUserPermission(s.user, 'activity.view'));
   const router = useRouter();
 
   useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
@@ -457,7 +466,7 @@ function BellDropdown({ onClose }) {
     <div className="bell-dropdown">
       <div className="bell-dropdown-header">
         <span className="bell-dropdown-title">Recent activity</span>
-        {notifications.some(n => !n.is_read) && (
+        {(unreadCount > 0 || notifications.some(n => !n.is_read)) && (
           <button className="bell-dropdown-clear" onClick={markAllRead}>Mark all read</button>
         )}
       </div>
@@ -499,11 +508,13 @@ function BellDropdown({ onClose }) {
         )}
       </div>
 
-      <div className="bell-dropdown-footer">
-        <button className="bell-dropdown-view-all" onClick={() => { router.push('/activity'); onClose(); }}>
-          View all activity logs →
-        </button>
-      </div>
+      {canViewLogs && (
+        <div className="bell-dropdown-footer">
+          <button className="bell-dropdown-view-all" onClick={() => { router.push('/activity'); onClose(); }}>
+            View all activity logs →
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -637,7 +648,7 @@ export default function Topbar({ onMenuClick }) {
           {/* Theme Toggle */}
           <button
             type="button"
-            className="new-topbar-icon-btn"
+            className="new-topbar-icon-btn new-topbar-theme-btn"
             onClick={toggleTheme}
             title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
           >
@@ -664,6 +675,7 @@ export default function Topbar({ onMenuClick }) {
             <button
               type="button"
               className="new-topbar-register-btn"
+              aria-label="Register patient"
               onClick={() => openRegisterPatient()}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">

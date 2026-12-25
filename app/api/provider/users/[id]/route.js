@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
-import { User, Hospital } from '@/lib/db/models/index';
+import { AppNotificationRead, User, Hospital } from '@/lib/db/models/index';
 import { isValidHospitalRole } from '@/lib/utils/rbac';
 import { emailProblem, handleApiError } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
@@ -68,7 +68,9 @@ export async function PATCH(request, { params }) {
     console.error('Update user error:', err);
     return NextResponse.json({ error: 'Failed to update user' }, { status: 500 });
   }
-}// DELETE /api/provider/users/[id] — remove user account
+}
+
+// DELETE /api/provider/users/[id] — remove user account
 export async function DELETE(request, { params }) {
   const { admin, errorResponse } = await withProviderAuth(request);
   if (errorResponse) return errorResponse;
@@ -94,6 +96,7 @@ export async function DELETE(request, { params }) {
       }
     }
 
+    await AppNotificationRead.destroy({ where: { user_id: user.id } });
     await user.destroy();
     return NextResponse.json({ message: `User "${user.name}" removed successfully` });
   } catch (err) {

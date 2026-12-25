@@ -38,9 +38,9 @@ export async function POST(request) {
     });
 
     // Every other session ends; this one continues on a fresh token.
-    const token = signUserToken(user);
+    const token = signUserToken(user, { remember: authUser.sessionRemembered });
     const res = NextResponse.json({ message: 'Password changed successfully', token });
-    setSessionCookie(res, token);
+    setSessionCookie(res, token, { remember: authUser.sessionRemembered });
     return res;
   } catch (err) {
     console.error('Change password error:', err);

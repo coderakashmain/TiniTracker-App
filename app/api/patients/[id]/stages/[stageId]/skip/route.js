@@ -4,7 +4,7 @@ import { Patient, PatientStage, StageTemplate, PatientHistory, Hospital } from '
 import { Op } from 'sequelize';
 import { sendWhatsApp } from '@/lib/services/whatsapp.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
-import { hasPermission, canAccessPatientAsync } from '@/lib/utils/rbac';
+import { hasPermission, canAccessPatientAsync, canChangeStageAsync } from '@/lib/utils/rbac';
 
 // PUT /api/patients/[id]/stages/[stageId]/skip
 export async function PUT(request, { params }) {
@@ -37,6 +37,9 @@ export async function PUT(request, { params }) {
       include: [{ model: StageTemplate, as: 'template' }]
     });
     if (!stage) return NextResponse.json({ error: 'Stage not found' }, { status: 404 });
+    if (!(await canChangeStageAsync(user, stage.template?.type))) {
+      return NextResponse.json({ error: 'Access denied — this visit belongs to the other department' }, { status: 403 });
+    }
 
     // ── Stage-status guards ──────────────────────────────────────────────
     if (stage.status === 'visited') {

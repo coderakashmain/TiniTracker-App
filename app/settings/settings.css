@@ -251,7 +251,7 @@
   border-radius: 12px;
   padding: 4px;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.03);
-  position: static;
+  position: relative;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -544,6 +544,9 @@
 }
 .settings-v2 .staff-table td { padding: 11px 16px; border-bottom: 1px solid var(--s-line-soft); vertical-align: top; }
 .settings-v2 .staff-table tbody tr:last-child td { border-bottom: 0; }
+.settings-v2 .staff-table .row-acts { display: flex; justify-content: flex-end; gap: 4px; }
+.settings-v2 .staff-table tr.is-off .avatar-sm,
+.settings-v2 .staff-table tr.is-off .role-chip { opacity: 0.55; }
 .settings-v2 .staff-table tbody tr:hover { background: var(--s-foot); }
 .settings-v2 .p-cell { display: flex; gap: 9px; align-items: flex-start; min-width: 0; }
 .settings-v2 .avatar-sm {
@@ -1149,7 +1152,6 @@
 @media (max-width: 1100px) {
   .settings-v2 .settings-grid { grid-template-columns: 1fr; }
   .settings-v2 .settings-nav {
-    position: static;
     display: flex;
     gap: 4px;
     overflow-x: auto;
@@ -1168,6 +1170,18 @@
   .settings-v2 .snav-label { font-size: 12px; }
   .settings-v2 .snav-meta { font-size: 9.5px; }
   .settings-v2 .settings-nav button[data-dirty='true']::after { top: 6px; right: 6px; }
+  .settings-v2 .settings-nav button[aria-current='true'],
+  [data-theme='dark'] .settings-v2 .settings-nav button[aria-current='true'] {
+    background: var(--s-brand-dark);
+    border-color: var(--s-brand-dark);
+    color: #fff;
+  }
+  .settings-v2 .settings-nav button[aria-current='true'] .snav-icon,
+  [data-theme='dark'] .settings-v2 .settings-nav button[aria-current='true'] .snav-icon {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: transparent;
+    color: #fff;
+  }
 }
 @media (max-width: 900px) {
   .settings-v2 .perm-head { display: none; }
@@ -1193,6 +1207,7 @@
   .settings-v2 .staff-table td.c-role { grid-column: 1; grid-row: 2; }
   .settings-v2 .staff-table td.c-date { grid-column: 2; grid-row: 1; justify-self: end; text-align: right; }
   .settings-v2 .staff-table td.c-act { grid-column: 1 / -1; grid-row: 3; margin-top: 5px; }
+  .settings-v2 .staff-table .row-acts { gap: 8px; }
   .settings-v2 .staff-table td.c-act .linkbtn {
     display: inline-flex;
     align-items: center;

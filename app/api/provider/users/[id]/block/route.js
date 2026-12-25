@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { User } from '@/lib/db/models/index';
+import { BLOCKED_BY_PLATFORM } from '@/lib/utils/accountStatus';
 
 // POST /api/provider/users/[id]/block — suspend or unsuspend a user account
 export async function POST(request, { params }) {
@@ -22,7 +23,7 @@ export async function POST(request, { params }) {
       targetBlocked = !user.is_blocked;
     }
 
-    await user.update({ is_blocked: targetBlocked });
+    await user.update({ is_blocked: targetBlocked, blocked_by: targetBlocked ? BLOCKED_BY_PLATFORM : null });
 
     return NextResponse.json({
       message: targetBlocked

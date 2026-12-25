@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   Plus,
@@ -246,7 +247,10 @@ export default function Patients() {
     const rows = Math.ceil((window.innerHeight - CHROME_HEIGHT) / ROW_HEIGHT);
     return Math.max(MIN_PAGE_SIZE, Math.min(MAX_PAGE_SIZE, rows));
   });
-  const [search,       setSearch]       = useState('');
+  // "View all results" in the top search opens this page with ?search=…
+  const router = useRouter();
+  const linkedSearch = useSearchParams().get('search');
+  const [search,       setSearch]       = useState(linkedSearch || '');
   const [typeFilter,   setTypeFilter]   = useState(lockedType);
   const [statusFilter, setStatusFilter] = useState('');
   const [sort,         setSort]         = useState('registered');
@@ -255,12 +259,24 @@ export default function Patients() {
   const [editingPatient, setEditingPatient] = useState(null);
   const openRegisterPatient = useUiStore((s) => s.openRegisterPatient);
 
+  useEffect(() => {
+    if (linkedSearch === null) return;
+    setSearch(linkedSearch);
+    setTypeFilter(lockedType);
+    setStatusFilter('');
+    setPage(1);
+    // From here on the search box decides, so the address must not.
+    router.replace('/patients', { scroll: false });
+  }, [linkedSearch, lockedType, router]);
+
+  const lastRequest = useRef(0);
   const fetchPatients = useCallback(async () => {
     if (!canView) {
       setLoading(false);
       return;
     }
     setLoading(true);
+    const request = ++lastRequest.current;
     try {
       const params = new URLSearchParams({ page, limit: pageSize, sort });
       if (search)       params.set('search', search);
@@ -268,6 +284,7 @@ export default function Patients() {
       if (typeFilter)   params.set('type',   typeFilter);
       if (statusFilter) params.set('status', statusFilter);
       const res = await api.get(`/patients?${params}`);
+      if (request !== lastRequest.current) return; // a newer search is on its way
       setPatients(res.data.patients || []);
       setTotal(res.data.total || 0);
       setPages(res.data.pages || 1);
@@ -277,7 +294,7 @@ export default function Patients() {
     } catch {
       /* ignore */
     } finally {
-      setLoading(false);
+      if (request === lastRequest.current) setLoading(false);
     }
   }, [page, pageSize, search, typeFilter, statusFilter, sort]);
 

@@ -1,3 +1,4 @@
+import { userBlockedMessage } from '@/lib/utils/accountStatus';
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { User, Hospital } from '@/lib/db/models/index';
@@ -56,7 +57,7 @@ export async function POST(request) {
     if (user.is_blocked) {
       return NextResponse.json({
         error:      'user_blocked',
-        message:    'Your user account has been suspended by the platform administrator. Please contact support.',
+        message:    userBlockedMessage(user),
       }, { status: 403 });
     }
 
