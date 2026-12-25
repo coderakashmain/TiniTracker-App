@@ -51,7 +51,9 @@ export async function PUT(request, { params }) {
 
     // Send WhatsApp notification to patient
     try {
-      if (patient?.whatsapp_number) {
+      // Tidying up an old pregnancy visit after the delivery is not news for the patient.
+      const isOldPregnancyVisit = Boolean(patient.delivery_date) && stage.template?.type === 'pregnancy';
+      if (patient?.whatsapp_number && !isOldPregnancyVisit) {
         // Find next upcoming appointment
         const nextStage = await PatientStage.findOne({
           where:   { patient_id: id, status: { [Op.in]: ['pending', 'notified'] } },

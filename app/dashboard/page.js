@@ -8,6 +8,7 @@ import {
 import api from '@/lib/api';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
 import { useNotifStore } from '@/store/notifStore';
+import { todayDateOnly } from '@/lib/utils/dates';
 
 const ACTIVITY_FILTERS = [
   { label: 'All',           value: 'All' },
@@ -275,7 +276,7 @@ export default function Dashboard() {
     setCheckingIn(item.id);
     try {
       await api.put(`/patients/${item.patientId}/stages/${item.id}/visit`, {
-        actual_visit_date: new Date().toISOString().split('T')[0],
+        actual_visit_date: todayDateOnly(),
       });
       setToast({ type: 'ok', message: `${item.name} checked in` });
       await load({ silent: true });
@@ -417,6 +418,10 @@ export default function Dashboard() {
                           <span className="ttd-btn ttd-btn-small ttd-btn-checked" style={{ cursor: 'default' }}>
                             Attended
                           </span>
+                        ) : item.isDelivery ? (
+                          <Link href={`/patients/${item.patientId}`} className="ttd-btn ttd-btn-small ttd-btn-ghost">
+                            Open
+                          </Link>
                         ) : canMarkVisit ? (
                           <button
                             type="button"

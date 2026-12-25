@@ -5,6 +5,8 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { sequelize, User, Hospital } from '@/lib/db/models/index';
 import { signUserToken, setSessionCookie } from '@/lib/utils/session';
 import { hasPermission, isValidHospitalRole, canManageRole } from '@/lib/utils/rbac';
+import { emailProblem, passwordProblem } from '@/lib/utils/validation';
+import { nameProblem } from '@/lib/utils/patientRules';
 
 // GET /api/auth/staff/[id]
 export async function GET(request, { params }) {
@@ -67,21 +69,19 @@ export async function PUT(request, { params }) {
     const { name, email, role, password } = await request.json();
 
     // Update name
-    if (name !== undefined) {
-      if (!name || !name.trim()) {
-        return NextResponse.json({ error: 'Name cannot be empty' }, { status: 400 });
-      }
+    if (name !== undefined && name !== targetUser.name) {
+      const problem = nameProblem(name, 'Name', 100);
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
       targetUser.name = name.trim();
     }
 
     // Update email
     if (email !== undefined) {
-      const trimmedEmail = email.trim().toLowerCase();
-      if (!trimmedEmail) {
-        return NextResponse.json({ error: 'Email cannot be empty' }, { status: 400 });
-      }
+      const trimmedEmail = String(email ?? '').trim().toLowerCase();
 
       if (trimmedEmail !== targetUser.email.toLowerCase()) {
+        const problem = emailProblem(trimmedEmail);
+        if (problem) return NextResponse.json({ error: problem }, { status: 400 });
         const existing = await User.findOne({
           where: {
             email: trimmedEmail,
@@ -111,9 +111,8 @@ export async function PUT(request, { params }) {
 
     // Update password (optional)
     if (password !== undefined && password !== null && password !== '') {
-      if (typeof password !== 'string' || password.length < 8) {
-        return NextResponse.json({ error: 'Password must be at least 8 characters long' }, { status: 400 });
-      }
+      const problem = passwordProblem(password);
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
       const hashed = await bcrypt.hash(password, 12);
       targetUser.password_hash = hashed;
       targetUser.token_version += 1; // ends their open sessions

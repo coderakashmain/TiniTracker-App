@@ -33,6 +33,8 @@ import {
 } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
+import { todayDateOnly } from '@/lib/utils/dates';
+import { deliveryRange, eddRange, rescheduleRange, visitRange } from '@/lib/utils/patientRules';
 
 const STATUS_CONFIG = {
   pending:  { label: 'Scheduled', badge: 'badge-pending' },
@@ -169,7 +171,7 @@ function EddModal({ patient, onClose, onSuccess }) {
           )}
           <div className="rpm-field">
             <label className="rpm-label">New Expected Due Date (EDD) *</label>
-            <input className="rpm-input" type="date" value={edd} onChange={e => setEdd(e.target.value)} required />
+            <input className="rpm-input" type="date" value={edd} onChange={e => setEdd(e.target.value)} {...eddRange()} required />
           </div>
           <div className="rpm-field">
             <label className="rpm-label">Calculation Source</label>
@@ -196,10 +198,21 @@ function EddModal({ patient, onClose, onSuccess }) {
   );
 }
 
-/* ─── Delivery Modal ────────────────────────────────── */
+/* ─── Delivery Modal: record a delivery, or correct one already recorded ── */
 function DeliveryModal({ patient, onClose, onSuccess }) {
-  const [form, setForm] = useState({
-    delivery_date: new Date().toISOString().split('T')[0],
+  const correcting = patient.patient_type === 'both';
+  const [form, setForm] = useState(() => (correcting ? {
+    delivery_date:  patient.delivery_date || patient.child_dob || '',
+    delivery_mode:  patient.delivery_mode || '',
+    birth_weight:   patient.birth_weight ?? '',
+    apgar_1min:     patient.apgar_1min ?? '',
+    apgar_5min:     patient.apgar_5min ?? '',
+    child_name:     patient.child_name || '',
+    child_gender:   patient.child_gender || '',
+    delivery_notes: patient.delivery_notes || '',
+    reason:         '',
+  } : {
+    delivery_date: todayDateOnly(),
     delivery_mode: 'vaginal',
     birth_weight:  '',
     apgar_1min:    '',
@@ -207,7 +220,7 @@ function DeliveryModal({ patient, onClose, onSuccess }) {
     child_name:    '',
     child_gender:  'female',
     delivery_notes: '',
-  });
+  }));
   const [loading, setLoading] = useState(false);
   const [error, setError]     = useState('');
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
@@ -216,14 +229,11 @@ function DeliveryModal({ patient, onClose, onSuccess }) {
     e.preventDefault(); setError('');
     setLoading(true);
     try {
-      const payload = { ...form, child_dob: form.delivery_date };
-      if (payload.birth_weight) payload.birth_weight = parseFloat(payload.birth_weight);
-      if (payload.apgar_1min)   payload.apgar_1min   = parseInt(payload.apgar_1min);
-      if (payload.apgar_5min)   payload.apgar_5min   = parseInt(payload.apgar_5min);
-      await api.post(`/patients/${patient.id}/delivery`, payload);
+      if (correcting) await api.patch(`/patients/${patient.id}/delivery`, form);
+      else await api.post(`/patients/${patient.id}/delivery`, { ...form, child_dob: form.delivery_date });
       onSuccess();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to record delivery');
+      setError(err.response?.data?.error || (correcting ? 'Failed to correct the delivery' : 'Failed to record delivery'));
     } finally { setLoading(false); }
   }
 
@@ -236,8 +246,12 @@ function DeliveryModal({ patient, onClose, onSuccess }) {
               <Baby size={18} />
             </div>
             <div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--ttd-ink)' }}>Record Delivery</div>
-              <div style={{ fontSize: '0.765rem', color: 'var(--ttd-muted)' }}>Transition to postpartum & child immunization timeline</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--ttd-ink)' }}>{correcting ? 'Correct Delivery Details' : 'Record Delivery'}</div>
+              <div style={{ fontSize: '0.765rem', color: 'var(--ttd-muted)' }}>
+                {correcting
+                  ? "This is also the baby's birth date. Changing it moves the vaccines that are not given yet."
+                  : 'Transition to postpartum & child immunization timeline'}
+              </div>
             </div>
           </div>
           <button className="rpm-close-btn" onClick={onClose} title="Close" style={{ width: 30, height: 30 }}>
@@ -255,11 +269,12 @@ function DeliveryModal({ patient, onClose, onSuccess }) {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
             <div className="rpm-field">
               <label className="rpm-label">Delivery Date *</label>
-              <input className="rpm-input" type="date" value={form.delivery_date} onChange={e => set('delivery_date', e.target.value)} required />
+              <input className="rpm-input" type="date" value={form.delivery_date} onChange={e => set('delivery_date', e.target.value)} max={deliveryRange(patient).max} required />
             </div>
             <div className="rpm-field">
               <label className="rpm-label">Delivery Mode</label>
               <select className="rpm-input" value={form.delivery_mode} onChange={e => set('delivery_mode', e.target.value)}>
+                {correcting && !patient.delivery_mode && <option value="">Not recorded</option>}
                 <option value="vaginal">Normal Vaginal</option>
                 <option value="assisted">Assisted Vaginal</option>
                 <option value="c_section">Caesarean (C-Section)</option>
@@ -294,6 +309,7 @@ function DeliveryModal({ patient, onClose, onSuccess }) {
               <div className="rpm-field">
                 <label className="rpm-label">Gender</label>
                 <select className="rpm-input" value={form.child_gender} onChange={e => set('child_gender', e.target.value)}>
+                  {correcting && !patient.child_gender && <option value="">Not recorded</option>}
                   <option value="female">Female</option>
                   <option value="male">Male</option>
                   <option value="other">Other</option>
@@ -307,10 +323,17 @@ function DeliveryModal({ patient, onClose, onSuccess }) {
             <textarea className="rpm-input" rows={2} placeholder="Any delivery complications or observations..." value={form.delivery_notes} onChange={e => set('delivery_notes', e.target.value)} style={{ resize: 'vertical' }} />
           </div>
 
+          {correcting && (
+            <div className="rpm-field">
+              <label className="rpm-label">Reason for Correction *</label>
+              <input className="rpm-input" placeholder="e.g. Wrong date typed" value={form.reason} onChange={e => set('reason', e.target.value)} required />
+            </div>
+          )}
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '0.5rem' }}>
             <button type="button" className="pd-btn-secondary" onClick={onClose}>Cancel</button>
             <button type="submit" className="pd-btn-primary" disabled={loading}>
-              {loading ? <span className="spinner" style={{ width: 13, height: 13, borderWidth: 2 }} /> : <><Baby size={14} /> Complete Delivery</>}
+              {loading ? <span className="spinner" style={{ width: 13, height: 13, borderWidth: 2 }} /> : correcting ? 'Save Correction' : <><Baby size={14} /> Complete Delivery</>}
             </button>
           </div>
         </form>
@@ -320,8 +343,12 @@ function DeliveryModal({ patient, onClose, onSuccess }) {
 }
 
 /* ─── Complete Stage Modal ──────────────────────────── */
-function CompleteStageModal({ stage, onClose, onSuccess }) {
-  const [visitDate, setVisitDate] = useState(new Date().toISOString().split('T')[0]);
+function CompleteStageModal({ patient, stage, onClose, onSuccess }) {
+  const range = visitRange(patient, stage.template?.type);
+  // After the delivery an old pregnancy visit starts from the date it was due.
+  const [visitDate, setVisitDate] = useState(
+    range.max === todayDateOnly() ? range.max : [String(stage.scheduled_date || range.max).slice(0, 10), range.max].sort()[0]
+  );
   const [nextNotes, setNextNotes] = useState('');
   const [correctionReason, setCorrectionReason] = useState('');
   const [loading, setLoading]     = useState(false);
@@ -374,7 +401,7 @@ function CompleteStageModal({ stage, onClose, onSuccess }) {
           )}
           <div className="rpm-field">
             <label className="rpm-label">Visit Date *</label>
-            <input className="rpm-input" type="date" value={visitDate} onChange={e => setVisitDate(e.target.value)} required />
+            <input className="rpm-input" type="date" value={visitDate} onChange={e => setVisitDate(e.target.value)} min={range.min} max={range.max} required />
           </div>
           {needsReason && (
             <div className="rpm-field">
@@ -413,7 +440,8 @@ function CompleteStageModal({ stage, onClose, onSuccess }) {
 }
 
 /* ─── Reschedule Stage Modal ────────────────────────── */
-function RescheduleModal({ stage, onClose, onSuccess }) {
+function RescheduleModal({ patient, stage, onClose, onSuccess }) {
+  const range = rescheduleRange(patient, stage.template?.type);
   const [newDate, setNewDate]   = useState(stage.scheduled_date ? stage.scheduled_date.split('T')[0] : '');
   const [reason, setReason]     = useState('');
   const [cascade, setCascade]   = useState(false);
@@ -470,7 +498,7 @@ function RescheduleModal({ stage, onClose, onSuccess }) {
 
           <div className="rpm-field">
             <label className="rpm-label">New Scheduled Date *</label>
-            <input className="rpm-input" type="date" value={newDate} onChange={e => setNewDate(e.target.value)} required />
+            <input className="rpm-input" type="date" value={newDate} onChange={e => setNewDate(e.target.value)} min={range.min} max={range.max} required />
           </div>
 
           <div className="rpm-field">
@@ -1379,6 +1407,11 @@ export default function PatientDetail() {
                   Delivery recorded {fmt(patient.delivery_date)}
                   {patient.child_name ? ` · ${patient.child_name}` : ''}. Continue the child immunization schedule.
                 </div>
+                {canRecordDelivery && (
+                  <button className="pd-linkbtn" style={{ marginTop: '0.35rem', paddingLeft: 0 }} onClick={() => setShowDelivery(true)}>
+                    Correct delivery details
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1467,7 +1500,10 @@ export default function PatientDetail() {
                   const isNextActive = nearestNext && nearestNext.id === stage.id;
                   const isDeliveryMilestone = stage.template?.stage_code === 'DELIVERY';
                   const isPregRow = stage.template?.type === 'pregnancy';
-                  const readOnlyRow = isBoth && isPregRow;
+                  // Pregnancy visits are closed after the delivery, except missed ones:
+                  // those can still be recorded or skipped.
+                  const closedPregRow = isBoth && isPregRow;
+                  const readOnlyRow = closedPregRow && stage.status !== 'missed';
 
                   return (
                     <article
@@ -1512,7 +1548,7 @@ export default function PatientDetail() {
                         </button>
                         {!readOnlyRow && (isActionable || isSkipped) && (
                           <>
-                            {!isDeliveryMilestone && canReschedule && (
+                            {!isDeliveryMilestone && !closedPregRow && canReschedule && (
                               <button className="pd-linkbtn" onClick={() => setShowReschedule(stage)}>
                                 Reschedule
                               </button>
@@ -1579,7 +1615,10 @@ export default function PatientDetail() {
                 if (evt.event_type === 'edd_updated')       description = `${fmt(data.old_edd)} → ${fmt(data.new_edd)}${data.source ? ` (${data.source})` : ''}`;
                 if (evt.event_type === 'delivery_recorded') description = `${data.child_name || 'Baby'} · DOB ${fmt(data.child_dob)}`;
                 if (evt.event_type === 'hospital_transferred') description = `From ${data.from_hospital_name || `hospital #${data.from_hospital_id}`} → ${data.to_hospital_name || `#${data.to_hospital_id}`}`;
-                if (evt.event_type === 'patient_edited')    description = data.fields_changed?.length ? `Fields updated: ${data.fields_changed.join(', ')}` : '';
+                if (evt.event_type === 'patient_edited') {
+                  description = data.fields_changed?.length ? `Fields updated: ${data.fields_changed.join(', ')}` : '';
+                  if (data.new_dob) description += ` · Birth date ${fmt(data.old_dob)} → ${fmt(data.new_dob)}`;
+                }
 
                 return (
                   <div key={evt.id} className="pd-audit2-row">
@@ -1661,6 +1700,7 @@ export default function PatientDetail() {
 
       {showCompleteStage && canMarkVisit && (
         <CompleteStageModal
+          patient={patient}
           stage={showCompleteStage}
           onClose={() => setShowCompleteStage(null)}
           onSuccess={() => { setShowCompleteStage(null); load(); }}
@@ -1669,6 +1709,7 @@ export default function PatientDetail() {
 
       {showReschedule && canReschedule && (
         <RescheduleModal
+          patient={patient}
           stage={showReschedule}
           onClose={() => setShowReschedule(null)}
           onSuccess={() => { setShowReschedule(null); load(); }}

@@ -20,7 +20,7 @@ import {
   sequelize,
   TransferRequest,
 } from '@/lib/db/models/index';
-import { handleApiError } from '@/lib/utils/validation';
+import { handleApiError, hospitalDetailsProblem } from '@/lib/utils/validation';
 
 // GET /api/provider/hospitals/[id] — get full detail of a hospital
 export async function GET(request, { params }) {
@@ -114,6 +114,11 @@ export async function PATCH(request, { params }) {
         updates[key] = body[key];
       }
     }
+
+    if (typeof updates.name === 'string') updates.name = updates.name.trim();
+    if (typeof updates.phone === 'string') updates.phone = updates.phone.trim();
+    const problem = hospitalDetailsProblem(updates, hospital);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     await hospital.update(updates);
 

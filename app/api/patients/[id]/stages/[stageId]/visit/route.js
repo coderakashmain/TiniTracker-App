@@ -6,6 +6,7 @@ import { sendWhatsApp } from '@/lib/services/whatsapp.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { hasPermission, canAccessPatientAsync } from '@/lib/utils/rbac';
 import { todayDateOnly } from '@/lib/utils/dates';
+import { dateProblem, visitRange } from '@/lib/utils/patientRules';
 
 // PUT /api/patients/[id]/stages/[stageId]/visit
 export async function PUT(request, { params }) {
@@ -47,12 +48,23 @@ export async function PUT(request, { params }) {
     const template = await StageTemplate.findByPk(stage.stage_template_id);
     if (!template) return NextResponse.json({ error: 'Stage template not found' }, { status: 400 });
 
+    // A plain visit would leave the baby and the vaccine schedule out.
+    if (template.stage_code === 'DELIVERY') {
+      return NextResponse.json({
+        error: 'Use "Record delivery" on the patient page, so the baby and the vaccine schedule are added too',
+      }, { status: 409 });
+    }
+
+    const visitDate = actual_visit_date || todayDateOnly();
+    const problem = dateProblem('Visit date', visitDate, visitRange(patient, template.type));
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+
     const previousStageStatus = stage.status;
 
     await stage.update({
       status:            'visited',
       skip_reason:       null,
-      actual_visit_date: actual_visit_date || new Date(),
+      actual_visit_date: visitDate,
       stage_data:        stage_data || null,
       notes:             notes || next_stage_notes || null,
       recorded_by:       user.id
@@ -73,7 +85,9 @@ export async function PUT(request, { params }) {
     }
 
     try {
-      await sendWhatsApp(patient.whatsapp_number, 'stage_complete', {
+      // Tidying up an old pregnancy visit after the delivery is not news for the patient.
+      const isOldPregnancyVisit = Boolean(patient.delivery_date) && template.type === 'pregnancy';
+      if (!isOldPregnancyVisit) await sendWhatsApp(patient.whatsapp_number, 'stage_complete', {
         patient_name:  patient.name,
         stage_name:    template.stage_name,
         next_stage:    nextStage?.template?.stage_name || 'Journey complete!',
@@ -92,7 +106,7 @@ export async function PUT(request, { params }) {
       event_type:        'stage_visited',
       event_data:        {
         stage_name:        template.stage_name,
-        visit_date:        actual_visit_date || new Date(),
+        visit_date:        visitDate,
         notes,
         previous_status:   previousStageStatus,
         correction_reason: correction_reason ? String(correction_reason).trim() : null,

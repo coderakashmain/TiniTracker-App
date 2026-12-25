@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+import { ageRange, childDobRange, eddRange, lmpRange } from '@/lib/utils/patientRules';
 
 
 const TYPE_LABEL = {
@@ -154,7 +155,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
     };
     if (allowSameNumber) payload.allow_same_number = true;
     if (form.age) payload.age = parseInt(form.age, 10);
-    if (form.address) payload.address = form.address;
+    if (form.address.trim()) payload.address = form.address.trim();
     if (form.notes) payload.notes = form.notes;
 
     if (activeType === 'pregnant') {
@@ -375,6 +376,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                   placeholder="e.g., Priya Sharma"
                   value={form.name}
                   onChange={(e) => set('name', e.target.value)}
+                  maxLength={150}
                   required
                 />
               </div>
@@ -417,8 +419,8 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                   placeholder="e.g., 24"
                   value={form.age}
                   onChange={(e) => set('age', e.target.value)}
-                  min="1"
-                  max="120"
+                  {...ageRange(activeType)}
+                  required
                 />
               </div>
             </div>
@@ -434,6 +436,8 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                   placeholder="e.g., Bhubaneswar, Odisha"
                   value={form.address}
                   onChange={(e) => set('address', e.target.value)}
+                  maxLength={500}
+                  required
                 />
               </div>
             </div>
@@ -489,6 +493,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                         type="date"
                         value={form.lmp_date}
                         onChange={(e) => set('lmp_date', e.target.value)}
+                        {...lmpRange()}
                       />
                     </div>
                   </div>
@@ -526,6 +531,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                         type="date"
                         value={form.edd}
                         onChange={(e) => set('edd', e.target.value)}
+                        {...eddRange()}
                       />
                     </div>
                   </div>
@@ -564,6 +570,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                           type="date"
                           value={form.us_scan_date}
                           onChange={(e) => set('us_scan_date', e.target.value)}
+                          {...lmpRange()}
                         />
                       </div>
                     </div>
@@ -634,6 +641,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                       type="date"
                       value={form.child_dob}
                       onChange={(e) => set('child_dob', e.target.value)}
+                      {...childDobRange()}
                       required
                     />
                   </div>
@@ -670,6 +678,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                     placeholder="e.g., Aarav Patel"
                     value={form.child_name}
                     onChange={(e) => set('child_name', e.target.value)}
+                    maxLength={100}
                   />
                 </div>
               </div>

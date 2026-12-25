@@ -32,6 +32,10 @@ export async function PUT(request, { params }) {
     if (!canEditEdd)
       return NextResponse.json({ error: 'Access denied: you do not have permission to update the EDD' }, { status: 403 });
 
+    if ([edd, edd_source, lmp_date, ultrasound_scan_date].every((value) => value === undefined)) {
+      return NextResponse.json({ error: 'EDD or LMP date is required' }, { status: 400 });
+    }
+
     const result = await applyEddUpdate({
       patient,
       user,
@@ -43,7 +47,7 @@ export async function PUT(request, { params }) {
     });
 
     if (!result) {
-      return NextResponse.json({ error: 'EDD or LMP date is required' }, { status: 400 });
+      return NextResponse.json({ message: 'Nothing changed', edd: patient.edd });
     }
 
     return NextResponse.json({

@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { User, Role } from '@/lib/db/models/index';
-import { hasPermission, canManageRole } from '@/lib/utils/rbac';
+import { User } from '@/lib/db/models/index';
+import { hasPermission, canManageRole, isValidHospitalRole } from '@/lib/utils/rbac';
+import { emailProblem, passwordProblem } from '@/lib/utils/validation';
+import { nameProblem } from '@/lib/utils/patientRules';
 
 export async function POST(request) {
   const { user, errorResponse } = await withAuth(request);
@@ -13,31 +15,22 @@ export async function POST(request) {
   }
 
   try {
-    const { name, email, password, role } = await request.json();
-    if (!name || !email || !password)
-      return NextResponse.json({ error: 'name, email and password required' }, { status: 400 });
+    const { name, email, password, role: assignedRole = 'staff' } = await request.json();
+    const problem = nameProblem(name, 'Name', 100) || emailProblem(email) || passwordProblem(password);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
-    const hashed = await bcrypt.hash(password, 12);
-    const ALLOWED_DEFAULT_ROLES = ['staff', 'admin', 'doctor_pregnancy', 'doctor_immunization'];
-    
-    // Check if role is either a default role or an active custom role for this hospital
-    let assignedRole = 'staff';
-    if (ALLOWED_DEFAULT_ROLES.includes(role)) {
-      assignedRole = role;
-    } else if (role) {
-      const customRole = await Role.findOne({
-        where: { hospital_id: user.hospital_id, key: role }
-      });
-      if (customRole) assignedRole = customRole.key;
+    if (!(await isValidHospitalRole(assignedRole, user.hospital_id))) {
+      return NextResponse.json({ error: 'Choose a role from the list' }, { status: 400 });
     }
 
     if (!(await canManageRole(user, assignedRole))) {
       return NextResponse.json({ error: 'You cannot give someone a role with more access than your own' }, { status: 403 });
     }
 
+    const hashed = await bcrypt.hash(password, 12);
     const staff = await User.create({
-      name,
-      email,
+      name: name.trim(),
+      email: email.trim().toLowerCase(),
       password_hash: hashed,
       role:          assignedRole,
       hospital_id:   user.hospital_id,

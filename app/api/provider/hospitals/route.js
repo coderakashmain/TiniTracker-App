@@ -5,7 +5,8 @@ import { Hospital, User, Patient, Subscription, sequelize } from '@/lib/db/model
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 import { getDefaultTrialDays } from '@/lib/services/platformSettings.service';
 import { normalizePlanKey, normalizeBillingCycle, CYCLE_DAYS, PLAN_KEYS } from '@/lib/utils/plans';
-import { handleApiError } from '@/lib/utils/validation';
+import { emailProblem, handleApiError, hospitalDetailsProblem } from '@/lib/utils/validation';
+import { nameProblem } from '@/lib/utils/patientRules';
 
 // GET /api/provider/hospitals — list all hospitals with active subscription status and metrics
 export async function GET(request) {
@@ -99,6 +100,10 @@ export async function POST(request) {
 
     if (!hospital_name || !admin_name || !admin_email || !admin_password)
       return NextResponse.json({ error: 'hospital_name, admin_name, admin_email, admin_password are required' }, { status: 400 });
+    const problem = hospitalDetailsProblem({ name: hospital_name, phone })
+      || nameProblem(admin_name, 'Admin name', 100)
+      || emailProblem(admin_email);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
     if (admin_password.length < 8)
       return NextResponse.json({ error: 'Admin password must be at least 8 characters' }, { status: 400 });
     if (!PLAN_KEYS.includes(plan))
@@ -124,7 +129,7 @@ export async function POST(request) {
     let hospital, subscription;
     try {
       hospital = await Hospital.create({
-        name:             hospital_name,
+        name:             hospital_name.trim(),
         address:          address || city || null,
         phone:            phone || null,
         whatsapp_api_url: whatsapp_gateway_url || null,
@@ -136,8 +141,8 @@ export async function POST(request) {
       const hash = await bcrypt.hash(admin_password, 10);
       await User.create({
         hospital_id:           hospital.id,
-        name:                  admin_name,
-        email:                 admin_email,
+        name:                  admin_name.trim(),
+        email:                 admin_email.trim().toLowerCase(),
         password_hash:         hash,
         role:                  'admin',
         force_password_change: true,   // must change on first login

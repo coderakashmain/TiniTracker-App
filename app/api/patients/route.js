@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { Op, literal } from 'sequelize';
-import { addDays } from 'date-fns';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { sequelize, Hospital, Patient } from '@/lib/db/models/index';
 import { generateStages } from '@/lib/services/stage.service';
@@ -8,6 +7,11 @@ import { doctorTypeFilter, doctorStageType, canAccessPatient, hasPermission } fr
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { normalizeWhatsappNumber } from '@/lib/utils/phone';
 import { parsePagination } from '@/lib/utils/validation';
+import { addDaysToDateOnly } from '@/lib/utils/dates';
+import {
+  ageProblem, childDobRange, cleanText, dateProblem, eddRange, firstProblem, genderProblem, lmpRange,
+  nameProblem, textProblem,
+} from '@/lib/utils/patientRules';
 
 // GET /api/patients
 export async function GET(request) {
@@ -179,8 +183,11 @@ export async function POST(request) {
       child_dob, child_name, child_gender, notes, allow_same_number
     } = await request.json();
 
-    if (!whatsapp_number || !name || !patient_type)
-      return NextResponse.json({ error: 'whatsapp_number, name and patient_type are required' }, { status: 400 });
+    // 'both' is never registered: it is what a mother becomes when her delivery is recorded.
+    const isPregnancy = patient_type === 'pregnant';
+    if (!isPregnancy && patient_type !== 'immunization') {
+      return NextResponse.json({ error: 'patient_type must be pregnant or immunization' }, { status: 400 });
+    }
 
     const normalizedWhatsapp = normalizeWhatsappNumber(whatsapp_number);
     if (!normalizedWhatsapp) {
@@ -193,20 +200,27 @@ export async function POST(request) {
     if (user.role === 'doctor_immunization' && patient_type !== 'immunization')
       return NextResponse.json({ error: 'Immunization doctors can only register immunization patients' }, { status: 403 });
 
-    let finalEdd       = edd    || null;
-    let finalEddSource = edd_source || 'direct_entry';
+    const problem = firstProblem(
+      nameProblem(name),
+      ageProblem(age, patient_type),
+      cleanText(address) ? textProblem(address, 'Address', 500) : 'Address is required',
+      textProblem(notes, 'Notes', 5000),
+      ...(isPregnancy ? [
+        lmp_date && dateProblem('LMP date', lmp_date, lmpRange()),
+        ultrasound_scan_date && dateProblem('Ultrasound scan date', ultrasound_scan_date, lmpRange()),
+        edd ? dateProblem('Due date', edd, eddRange()) : (!lmp_date && 'Due date (EDD) or LMP date is required'),
+        edd && edd_source && !['lmp_calculated', 'direct_entry', 'ultrasound'].includes(edd_source)
+          && 'edd_source must be lmp_calculated, direct_entry, or ultrasound',
+      ] : [
+        dateProblem("Child's date of birth", child_dob, childDobRange()),
+        child_name && nameProblem(child_name, 'Child name', 100),
+        genderProblem(child_gender),
+      ]),
+    );
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
-    if (patient_type === 'pregnant' || patient_type === 'both') {
-      if (!finalEdd && lmp_date) {
-        finalEdd       = addDays(new Date(lmp_date), 280);
-        finalEddSource = 'lmp_calculated';
-      }
-      if (!finalEdd)
-        return NextResponse.json({ error: 'EDD or LMP date required for pregnant/both patients' }, { status: 400 });
-    }
-
-    if ((patient_type === 'immunization' || patient_type === 'both') && !child_dob)
-      return NextResponse.json({ error: 'child_dob required for immunization/both patients' }, { status: 400 });
+    const finalEdd = isPregnancy ? (edd || addDaysToDateOnly(lmp_date, 280)) : null;
+    const finalEddSource = isPregnancy && !edd ? 'lmp_calculated' : (edd_source || 'direct_entry');
 
     // A family can share one phone, so a used number is a question, not a refusal:
     // staff confirm with allow_same_number. Our hospital row is locked so a double
@@ -249,28 +263,26 @@ export async function POST(request) {
       const created = await Patient.create({
         hospital_id:          user.hospital_id,
         whatsapp_number:      normalizedWhatsapp,
-        name,
-        age:                  age || null,
-        address:              address || null,
+        name:                 cleanText(name),
+        age:                  Number(age),
+        address:              cleanText(address),
         patient_type,
-        lmp_date:             lmp_date             || null,
-        edd:                  finalEdd,
-        edd_source:           finalEddSource,
-        edd_last_updated:     patient_type === 'pregnant' ? new Date() : null,
-        ultrasound_scan_date: ultrasound_scan_date || null,
-        child_dob:            child_dob            || null,
-        child_name:           child_name           || null,
-        child_gender:         child_gender         || null,
-        notes:                notes                || null,
+        notes:                cleanText(notes),
+        ...(isPregnancy ? {
+          lmp_date:             lmp_date || null,
+          edd:                  finalEdd,
+          edd_source:           finalEddSource,
+          edd_last_updated:     new Date(),
+          ultrasound_scan_date: ultrasound_scan_date || null,
+        } : {
+          child_dob,
+          child_name:           cleanText(child_name),
+          child_gender:         child_gender || null,
+        }),
         registered_by:        user.id,
       }, { transaction: t });
 
-      if (patient_type === 'pregnant' || patient_type === 'both') {
-        await generateStages(created, 'pregnancy', { transaction: t });
-      }
-      if (patient_type === 'immunization' || patient_type === 'both') {
-        await generateStages(created, 'immunization', { transaction: t });
-      }
+      await generateStages(created, isPregnancy ? 'pregnancy' : 'immunization', { transaction: t });
       return { patient: created };
     });
     if (conflict) return NextResponse.json(conflict, { status: 409 });
@@ -280,10 +292,10 @@ export async function POST(request) {
     createAppNotif({
       hospital_id:  user.hospital_id,
       event_type:   'patient_registered',
-      title:        `New patient registered: ${name}`,
+      title:        `New patient registered: ${patient.name}`,
       body:         `${typeLabel} registered by ${user.name || 'staff'}`,
       patient_id:   patient.id,
-      patient_name: name,
+      patient_name: patient.name,
       actor_id:     user.id,
       actor_name:   user.name || null,
       meta:         { patient_type },

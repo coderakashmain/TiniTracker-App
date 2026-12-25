@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Role, RolePermission, User } from '@/lib/db/models/index';
-import { hasPermission } from '@/lib/utils/rbac';
+import { hasPermission, roleNameTaken } from '@/lib/utils/rbac';
+import { nameProblem } from '@/lib/utils/patientRules';
 
 // PATCH /api/settings/roles/[id] — Update role metadata
 export async function PATCH(request, { params }) {
@@ -24,7 +25,14 @@ export async function PATCH(request, { params }) {
 
     const { name, dept, description, color, bg, border } = await request.json();
 
-    if (name && name.trim()) role.name = name.trim();
+    if (name !== undefined && name !== role.name) {
+      const problem = nameProblem(name, 'Role name', 100);
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+      if (await roleNameTaken(user.hospital_id, name, role.id)) {
+        return NextResponse.json({ error: 'A role with this name already exists' }, { status: 409 });
+      }
+      role.name = name.trim();
+    }
     if (dept !== undefined) role.dept = dept.trim();
     if (description !== undefined) role.description = description;
     if (color) role.color = color;

@@ -3,6 +3,7 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { Hospital } from '@/lib/db/models/index';
 import { isAdmin, hasPermission } from '@/lib/utils/rbac';
 import { toHospitalSummary } from '@/lib/utils/hospital';
+import { hospitalDetailsProblem } from '@/lib/utils/validation';
 
 // GET /api/hospitals/[id]
 export async function GET(request, { params }) {
@@ -54,6 +55,11 @@ export async function PUT(request, { params }) {
     for (const key of allowed) {
       if (body[key] !== undefined) updates[key] = body[key];
     }
+
+    if (typeof updates.name === 'string') updates.name = updates.name.trim();
+    if (typeof updates.phone === 'string') updates.phone = updates.phone.trim();
+    const problem = hospitalDetailsProblem(updates, hospital);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     await hospital.update(updates);
     return NextResponse.json(toHospitalSummary(hospital, { includeWhatsappUrl: true }));

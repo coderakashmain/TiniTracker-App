@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { Op } from 'sequelize';
 import bcrypt from 'bcryptjs';
 import { User, Hospital } from '@/lib/db/models/index';
 import { toPublicHospital } from '@/lib/utils/hospital';
@@ -9,6 +8,9 @@ import { hasLivePlan } from '@/lib/utils/subscriptions';
 import { signUserToken, setSessionCookie } from '@/lib/utils/session';
 import { checkLoginAttempts } from '@/lib/middleware/rateLimiter';
 import { getClientIp } from '@/lib/utils/clientIp';
+
+// Each password check is slow on purpose, so a very common name must use the email.
+const MAX_SAME_NAME = 8;
 
 export async function POST(request) {
   try {
@@ -24,6 +26,9 @@ export async function POST(request) {
     if (!email || !password)
       return NextResponse.json({ error: 'Email/Username and password required' }, { status: 400 });
 
+    if (typeof email !== 'string' || typeof password !== 'string')
+      return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
+
     const identifier = email.trim();
 
     const attempts = checkLoginAttempts(getClientIp(request), identifier);
@@ -31,19 +36,22 @@ export async function POST(request) {
       return NextResponse.json({ error: attempts.errorMessage, retryAfter: attempts.retryAfter }, { status: 429 });
     }
 
-    const user = await User.findOne({
-      where: {
-        [Op.or]: [
-          { email: identifier },
-          { name: identifier }
-        ]
-      },
-      include: [Hospital]
-    });
-    if (!user) return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
+    const askForEmail = () => NextResponse.json({
+      error: 'More than one person has this name. Please sign in with your email address.',
+    }, { status: 401 });
 
-    const match = await bcrypt.compare(password, user.password_hash);
-    if (!match) return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
+    // An email belongs to one person, but a name can be shared, also across
+    // hospitals: then the password shows whose account it is.
+    const byEmail = await User.findOne({ where: { email: identifier }, include: [Hospital] });
+    const candidates = byEmail
+      ? [byEmail]
+      : await User.findAll({ where: { name: identifier }, include: [Hospital], limit: MAX_SAME_NAME + 1 });
+    if (candidates.length > MAX_SAME_NAME) return askForEmail();
+
+    const matches = await Promise.all(candidates.map((u) => bcrypt.compare(password, u.password_hash)));
+    const [user, another] = candidates.filter((_, i) => matches[i]);
+    if (!user) return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
+    if (another) return askForEmail();
 
     // ── Platform Suspension check ──────────────────────────────────────────────
     if (user.Hospital?.is_blocked) {

@@ -18,6 +18,7 @@ import {
 import api from '@/lib/api';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
 import { normalizeWhatsappNumber } from '@/lib/utils/phone';
+import { ageRange, childDobRange, eddRange, lmpRange } from '@/lib/utils/patientRules';
 
 export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
   const { user } = useAuthStore();
@@ -27,6 +28,8 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
   const [isClosing, setIsClosing] = useState(false);
 
   const isPregnant = patient?.patient_type === 'pregnant' || patient?.patient_type === 'both';
+  // The due date is closed once the delivery is recorded.
+  const canEditTimeline = isPregnant && !patient?.delivery_date;
   const hasChild = patient?.patient_type === 'immunization' || patient?.patient_type === 'both';
 
   const [form, setForm] = useState({
@@ -38,6 +41,7 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
     lmp_date:        patient?.lmp_date ? patient.lmp_date.split('T')[0] : '',
     edd:             patient?.edd ? patient.edd.split('T')[0] : '',
     edd_source:      patient?.edd_source || 'direct_entry',
+    child_dob:       patient?.child_dob ? patient.child_dob.split('T')[0] : '',
     child_name:      patient?.child_name || '',
     child_gender:    patient?.child_gender || '',
     reason:          '',
@@ -106,7 +110,7 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
 
       if (form.reason.trim()) payload.reason = form.reason.trim();
 
-      if (isPregnant) {
+      if (canEditTimeline) {
         const originalLmp = patient.lmp_date ? String(patient.lmp_date).split('T')[0] : '';
         const originalEdd = patient.edd ? String(patient.edd).split('T')[0] : '';
         const lmpChanged = form.lmp_date !== originalLmp;
@@ -125,6 +129,9 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
         }
       }
 
+      if (patient.patient_type === 'immunization' && form.child_dob !== (patient.child_dob || '')) {
+        payload.child_dob = form.child_dob;
+      }
       if (hasChild) {
         if (form.child_name.trim() !== (patient.child_name || '')) {
           payload.child_name = form.child_name.trim() || null;
@@ -335,8 +342,7 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
                 <input
                   className="rpm-input"
                   type="number"
-                  min="1"
-                  max="120"
+                  {...(String(patient.age ?? '') === String(form.age) ? {} : ageRange(patient.patient_type))}
                   value={form.age}
                   onChange={(e) => set('age', e.target.value)}
                   placeholder="—"
@@ -398,7 +404,7 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
             </div>
 
             {/* Section: Pregnancy Details */}
-            {isPregnant && (
+            {canEditTimeline && (
               <>
                 <div className="drawer-section-title">Pregnancy Timeline Parameters</div>
                 <div
@@ -424,6 +430,7 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
                       type="date"
                       value={form.lmp_date}
                       onChange={(e) => set('lmp_date', e.target.value)}
+                      {...(form.lmp_date === (patient.lmp_date || '') ? {} : lmpRange())}
                     />
                   </div>
 
@@ -439,6 +446,7 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
                       type="date"
                       value={form.edd}
                       onChange={(e) => set('edd', e.target.value)}
+                      {...(form.edd === (patient.edd || '') ? {} : eddRange())}
                     />
                   </div>
 
@@ -487,6 +495,23 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
                       placeholder="Baby's full name"
                     />
                   </div>
+
+                  {patient.patient_type === 'immunization' && (
+                    <div className="rpm-field" style={{ gridColumn: '1 / -1', order: 1 }}>
+                      <label className="rpm-label">Date of Birth</label>
+                      <input
+                        className="rpm-input"
+                        type="date"
+                        value={form.child_dob}
+                        onChange={(e) => set('child_dob', e.target.value)}
+                        {...(form.child_dob === (patient.child_dob || '') ? {} : childDobRange())}
+                        required
+                      />
+                      <span style={{ fontSize: '0.72rem', color: 'var(--ttd-muted)' }}>
+                        Changing this moves the vaccines that are not given yet.
+                      </span>
+                    </div>
+                  )}
 
                   <div className="rpm-field">
                     <label className="rpm-label">Child Gender</label>

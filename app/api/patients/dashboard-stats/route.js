@@ -118,7 +118,7 @@ export async function GET(request) {
         {
           model: StageTemplate,
           as: 'template',
-          attributes: ['stage_name', 'type', 'order_index'],
+          attributes: ['stage_name', 'stage_code', 'type', 'order_index'],
           ...(tplWhere ? { where: tplWhere, required: true } : {}),
         },
         {
@@ -140,6 +140,7 @@ export async function GET(request) {
         patientType:   s.Patient?.patient_type || null,
         stageName:     s.template?.stage_name || 'Visit',
         stageType:     s.template?.type || null,
+        isDelivery:    s.template?.stage_code === 'DELIVERY',
         status:        s.status,
         scheduledDate: s.scheduled_date,
       }))

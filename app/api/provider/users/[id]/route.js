@@ -3,7 +3,8 @@ import bcrypt from 'bcryptjs';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { User, Hospital } from '@/lib/db/models/index';
 import { isValidHospitalRole } from '@/lib/utils/rbac';
-import { handleApiError } from '@/lib/utils/validation';
+import { emailProblem, handleApiError } from '@/lib/utils/validation';
+import { nameProblem } from '@/lib/utils/patientRules';
 
 // PATCH /api/provider/users/[id] — update user credentials or role
 export async function PATCH(request, { params }) {
@@ -25,6 +26,10 @@ export async function PATCH(request, { params }) {
         return NextResponse.json({ error: 'Invalid role specified' }, { status: 400 });
       }
     }
+
+    const problem = (name !== undefined && nameProblem(name, 'Name', 100))
+      || (email !== undefined && emailProblem(email));
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     const updates = {};
     if (name !== undefined) updates.name = name.trim();

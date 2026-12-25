@@ -5,6 +5,7 @@ import { Patient, PatientStage, StageTemplate, PatientHistory, Hospital } from '
 import { sendWhatsApp } from '@/lib/services/whatsapp.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { hasPermission, canAccessPatientAsync } from '@/lib/utils/rbac';
+import { dateProblem, rescheduleRange } from '@/lib/utils/patientRules';
 
 // PUT /api/patients/[id]/stages/[stageId]/date  — override date
 export async function PUT(request, { params }) {
@@ -53,6 +54,9 @@ export async function PUT(request, { params }) {
       }, { status: 409 });
     }
 
+    const problem = dateProblem('New date', new_date, rescheduleRange(patient, stage.template?.type));
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+
     const previousScheduledDate = stage.scheduled_date;
     const previousStatus = stage.status;
 
@@ -84,7 +88,9 @@ export async function PUT(request, { params }) {
         if (sub.scheduled_date) {
           const [sY, sM, sD] = sub.scheduled_date.split('-').map(Number);
           const nextDate = new Date(Date.UTC(sY, sM - 1, sD + diffDays));
-          const formattedNext = nextDate.toISOString().split('T')[0];
+          const shifted = nextDate.toISOString().split('T')[0];
+          // A later visit never lands before the one that was moved, or in the past.
+          const formattedNext = shifted < new_date ? new_date : shifted;
           await sub.update({
             scheduled_date:  formattedNext,
             date_overridden: true,

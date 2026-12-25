@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Role, RolePermission, User, sequelize } from '@/lib/db/models/index';
-import { DEFAULT_ROLES, ALL_PERMISSIONS, hasPermission } from '@/lib/utils/rbac';
+import { DEFAULT_ROLES, ALL_PERMISSIONS, hasPermission, roleNameTaken } from '@/lib/utils/rbac';
+import { nameProblem } from '@/lib/utils/patientRules';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 
 // GET /api/settings/roles — Fetch all roles (system + custom) for hospital
@@ -82,8 +83,11 @@ export async function POST(request) {
   try {
     const { name, dept, description, color, bg, border, copyPermissionsFrom } = await request.json();
 
-    if (!name || !name.trim()) {
-      return NextResponse.json({ error: 'Role name is required' }, { status: 400 });
+    const problem = nameProblem(name, 'Role name', 100);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+
+    if (await roleNameTaken(user.hospital_id, name)) {
+      return NextResponse.json({ error: 'A role with this name already exists' }, { status: 409 });
     }
 
     // Generate a unique clean role key
