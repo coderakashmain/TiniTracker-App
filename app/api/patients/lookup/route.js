@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient } from '@/lib/db/models/index';
 import { canAccessPatient, hasPermission } from '@/lib/utils/rbac';
-import { normalizeWhatsappNumber } from '@/lib/utils/phone';
+import { normalizeWhatsappNumber, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 
 // GET /api/patients/lookup?whatsapp=... — this hospital's patients on a number.
 // Says nothing about other hospitals' patients.
@@ -16,7 +16,7 @@ export async function GET(request) {
 
   try {
     const number = normalizeWhatsappNumber(new URL(request.url).searchParams.get('whatsapp'));
-    if (!number) return NextResponse.json({ error: 'A valid 10-digit WhatsApp number is required' }, { status: 400 });
+    if (!number) return NextResponse.json({ error: WHATSAPP_NUMBER_HINT }, { status: 400 });
 
     const rows = await Patient.findAll({
       where: { hospital_id: user.hospital_id, whatsapp_number: number },

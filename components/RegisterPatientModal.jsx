@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   CheckCircle,
 } from 'lucide-react';
+import { normalizeWhatsappNumber, typedPhoneDigits, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { ageRange, childDobRange, eddRange, lmpRange } from '@/lib/utils/patientRules';
@@ -94,12 +95,6 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
     if (k === 'whatsapp_number') setNumberUsed(null);
   }
 
-  // Strip non-digits, take last 10, prepend +91
-  function normalizePhone(val) {
-    const digits = val.replace(/\D/g, '').slice(-10);
-    return digits.length === 10 ? `+91${digits}` : val.trim();
-  }
-
   // Live-calculate EDD for ultrasound mode
   function calcUltrasoundEdd(scan_date, ga_weeks, ga_days) {
     if (!scan_date || ga_weeks === '') return '';
@@ -147,9 +142,15 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
     e?.preventDefault();
     setError('');
 
+    const whatsappNumber = normalizeWhatsappNumber(form.whatsapp_number);
+    if (!whatsappNumber) {
+      setError(WHATSAPP_NUMBER_HINT);
+      return;
+    }
+
     const payload = {
       name: form.name.trim(),
-      whatsapp_number: normalizePhone(form.whatsapp_number),
+      whatsapp_number: whatsappNumber,
       patient_type: activeType,
     };
     if (allowSameNumber) payload.allow_same_number = true;
@@ -228,7 +229,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
     setError('');
     try {
       await api.post('/patients/transfers', {
-        whatsapp_number: normalizePhone(form.whatsapp_number),
+        whatsapp_number: normalizeWhatsappNumber(form.whatsapp_number),
         patient_name: form.name.trim(),
         patient_type: activeType,
       });
@@ -395,9 +396,9 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
                   placeholder="98765 43210"
                   value={form.whatsapp_number}
                   onChange={(e) =>
-                    set('whatsapp_number', e.target.value.replace(/\D/g, '').slice(0, 10))
+                    set('whatsapp_number', typedPhoneDigits(e.target.value))
                   }
-                  maxLength={10}
+                  inputMode="numeric"
                   required
                 />
               </div>

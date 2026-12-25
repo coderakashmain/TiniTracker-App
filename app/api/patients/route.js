@@ -5,7 +5,7 @@ import { sequelize, Hospital, Patient } from '@/lib/db/models/index';
 import { generateStages } from '@/lib/services/stage.service';
 import { doctorTypeFilter, doctorStageType, canAccessPatient, hasPermission } from '@/lib/utils/rbac';
 import { createAppNotif } from '@/lib/services/appNotif.service';
-import { normalizeWhatsappNumber } from '@/lib/utils/phone';
+import { normalizeWhatsappNumber, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 import { parsePagination } from '@/lib/utils/validation';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 import { planLimitProblem } from '@/lib/utils/subscriptions';
@@ -57,10 +57,12 @@ export async function GET(request) {
     const searchedId = /^#?\d{1,9}$/.test(text) ? Number(text.replace('#', '')) : null;
     if (text) {
       // Numbers are often typed with spaces, the way they are shown on screen.
-      const phone = /^[+\d\s-]+$/.test(text) ? text.replace(/[\s-]/g, '') : text;
+      const phone = normalizeWhatsappNumber(text)
+        || (/^[+\d\s-]+$/.test(text) ? text.replace(/[\s-]/g, '') : text);
       conditions.push({
         [Op.or]: [
           { name:            { [Op.like]: `%${text}%` } },
+          { child_name:      { [Op.like]: `%${text}%` } },
           { whatsapp_number: { [Op.like]: `%${phone}%` } },
           ...(searchedId ? [{ id: searchedId }] : []),
         ],
@@ -215,7 +217,7 @@ export async function POST(request) {
 
     const normalizedWhatsapp = normalizeWhatsappNumber(whatsapp_number);
     if (!normalizedWhatsapp) {
-      return NextResponse.json({ error: 'A valid 10-digit WhatsApp number is required' }, { status: 400 });
+      return NextResponse.json({ error: WHATSAPP_NUMBER_HINT }, { status: 400 });
     }
 
     // Role-based check

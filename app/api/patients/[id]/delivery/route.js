@@ -7,6 +7,7 @@ import { sendWhatsApp } from '@/lib/services/whatsapp.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { hasPermission, canAccessPatientAsync } from '@/lib/utils/rbac';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
+import { planLimitProblem } from '@/lib/utils/subscriptions';
 import {
   cleanText, dateProblem, deliveryDateProblem, deliveryModeProblem, firstProblem, genderProblem,
   nameProblem, textProblem,
@@ -108,7 +109,14 @@ export async function POST(request, { params }) {
     const deliveryTemplate = await StageTemplate.findOne({ where: { stage_code: 'DELIVERY' } });
 
     // Delivery record + pregnancy closure + immunization generation are atomic.
-    await sequelize.transaction(async (t) => {
+    const planProblem = await sequelize.transaction(async (t) => {
+      // Recording a delivery makes the patient active again, so it needs a free place.
+      if (patient.status !== 'active') {
+        await Hospital.findByPk(patient.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+        const full = await planLimitProblem(patient.hospital_id, 'patients', { transaction: t });
+        if (full) return full;
+      }
+
       await patient.update({
         ...values,
         // 'both' = visible in pregnancy history AND active immunization journey.
@@ -155,7 +163,9 @@ export async function POST(request, { params }) {
       // Idempotent: existing immunization rows are never duplicated.
       // Doses already due (delivery entered late) stay open as missed, not skipped.
       await generateStages(patient, 'immunization', { transaction: t, pastStatus: 'missed' });
+      return null;
     });
+    if (planProblem) return NextResponse.json({ error: planProblem, code: 'plan_limit' }, { status: 409 });
 
     const firstImmStage = await PatientStage.findOne({
       where: { patient_id: patient.id, status: 'pending' },

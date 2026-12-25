@@ -5,7 +5,7 @@ import { canAccessPatientAsync, doctorStageType, hasPermission } from '@/lib/uti
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { planEddUpdate, saveEddUpdate, notifyEddUpdate } from '@/lib/services/edd.service';
 import { recalculateOnDobChange } from '@/lib/services/stage.service';
-import { normalizeWhatsappNumber } from '@/lib/utils/phone';
+import { normalizeWhatsappNumber, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 import {
   ageProblem, childDobRange, cleanText, dateProblem, genderProblem, nameProblem, textProblem,
 } from '@/lib/utils/patientRules';
@@ -17,7 +17,7 @@ function readProfileField(field, raw, patient) {
       return { problem: nameProblem(raw), value: cleanText(raw) };
     case 'whatsapp_number': {
       const value = normalizeWhatsappNumber(raw);
-      return { problem: value ? null : 'A valid 10-digit WhatsApp number is required', value };
+      return { problem: value ? null : WHATSAPP_NUMBER_HINT, value };
     }
     case 'age':
       return { problem: ageProblem(raw, patient.patient_type), value: raw === '' || raw === null ? null : Number(raw) };
@@ -111,7 +111,7 @@ export async function PATCH(request, { params }) {
     // checked, so an old record can be corrected one field at a time.
     const updates = {};
     for (const field of profileFields) {
-      if (body[field] === undefined) continue;
+      if (body[field] === undefined || body[field] === patient[field]) continue;
       const { problem, value } = readProfileField(field, body[field], patient);
       if (value === (patient[field] ?? null)) continue;
       if (problem) return NextResponse.json({ error: problem }, { status: 400 });

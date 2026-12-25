@@ -632,12 +632,29 @@ function SkipModal({ stage, onClose, onSuccess }) {
 }
 
 /* ─── Stage Details Popup Modal ─────────────────────── */
-function StageDetailsModal({ stage, onClose, onOpenReschedule, onOpenSkip, onOpenVisit, canReschedule, canSkip, canMarkVisit, canRecordDelivery }) {
+function StageDetailsModal({ stage, onClose, onOpenReschedule, onOpenSkip, onOpenVisit, onUndone, canReschedule, canSkip, canMarkVisit, canRecordDelivery }) {
+  const [undoing, setUndoing] = useState(false);
+  const [error, setError] = useState('');
   if (!stage) return null;
+
+  async function undoVisit() {
+    setUndoing(true); setError('');
+    try {
+      await api.delete(`/patients/${stage.patient_id}/stages/${stage.id}/visit`);
+      onUndone();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not undo this visit');
+      setUndoing(false);
+    }
+  }
+
   const cfg = STATUS_CONFIG[stage.status] || STATUS_CONFIG.pending;
   const isSkipped = stage.status === 'skipped';
   const isVisited = stage.status === 'visited';
   const isActionable = ['pending', 'notified', 'missed', 'skipped'].includes(stage.status);
+  // The server allows it only for a visit recorded today.
+  const canUndo = isVisited && canMarkVisit && stage.template?.stage_code !== 'DELIVERY'
+    && Boolean(stage.updatedAt) && todayDateOnly('Asia/Kolkata', stage.updatedAt) === todayDateOnly();
 
   const descriptionLines = (stage.template?.description || '')
     .split('\n')
@@ -818,6 +835,12 @@ function StageDetailsModal({ stage, onClose, onOpenReschedule, onOpenSkip, onOpe
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem', borderTop: '1px solid var(--ttd-line)', paddingTop: '0.85rem' }}>
           <div>
+            {error && <div role="alert" style={{ fontSize: '0.765rem', color: 'var(--ttd-rose)', marginBottom: '0.4rem' }}>{error}</div>}
+            {canUndo && (
+              <button type="button" className="pd-action-btn-secondary" onClick={undoVisit} disabled={undoing} title="For a visit recorded by mistake today">
+                <RefreshCw size={13} /> {undoing ? 'Undoing…' : 'Undo visit'}
+              </button>
+            )}
             {isActionable && (
               <div style={{ display: 'flex', gap: '0.45rem' }}>
                 {canReschedule && stage.template?.stage_code !== 'DELIVERY' && (
@@ -879,6 +902,7 @@ export default function PatientDetail() {
   const [patient, setPatient]     = useState(null);
   const [stages, setStages]       = useState([]);
   const [loading, setLoading]     = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [marking, setMarking]     = useState(null);
   const [showEdd, setShowEdd]     = useState(false);
   const [showDelivery, setShowDelivery] = useState(false);
@@ -926,8 +950,9 @@ export default function PatientDetail() {
             : 'pregnancy'
         );
       }
-    } catch {
+    } catch (err) {
       if (seq === requestSeq.current) {
+        setLoadFailed(!err.response || err.response.status >= 500 || err.response.status === 429);
         setPatient(null);
         setStages([]);
       }
@@ -997,6 +1022,13 @@ export default function PatientDetail() {
   if (loading) return (
     <div style={{ display: 'flex', justifyContent: 'center', padding: '4rem' }}>
       <div className="spinner" />
+    </div>
+  );
+
+  if (!patient && loadFailed) return (
+    <div className="empty-state" role="alert">
+      <div className="empty-state-text">This patient could not be loaded. Check the internet connection and try again.</div>
+      <button type="button" className="pd-btn-secondary" onClick={load}>Try again</button>
     </div>
   );
 
@@ -1623,6 +1655,7 @@ export default function PatientDetail() {
                 }
                 if (evt.event_type === 'patient_edited') {
                   description = data.fields_changed?.length ? `Fields updated: ${data.fields_changed.join(', ')}` : '';
+                  if (data.visit_undone) description = `Visit undone, it was recorded by mistake: ${data.visit_undone}`;
                   if (data.new_dob) description += ` · Birth date ${fmt(data.old_dob)} → ${fmt(data.new_dob)}`;
                 }
 
@@ -1734,6 +1767,7 @@ export default function PatientDetail() {
         <StageDetailsModal
           stage={selectedStage}
           onClose={() => setSelectedStage(null)}
+          onUndone={() => { setSelectedStage(null); load(); }}
           onOpenReschedule={s => setShowReschedule(s)}
           onOpenSkip={s => setShowSkip(s)}
           onOpenVisit={s => {

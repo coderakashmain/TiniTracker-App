@@ -4,6 +4,9 @@ import {
   Building2, Eye, EyeOff, CheckCircle, Send,
   X, Save, ChevronDown, Info, Wifi, RefreshCw, MessageSquare,
 } from 'lucide-react';
+import {
+  hospitalPhoneForForm, normalizeHospitalPhone, normalizeWhatsappNumber, typedPhoneDigits, WHATSAPP_NUMBER_HINT,
+} from '@/lib/utils/phone';
 import api from '@/lib/api';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
 
@@ -62,14 +65,10 @@ export default function HospitalSettingsTab() {
         ]);
         const cfg = cfgRes.data || {};
 
-        let rawPhone = r.data.phone || '';
-        if (rawPhone.startsWith('+91')) rawPhone = rawPhone.slice(3);
-        else if (rawPhone.startsWith('91') && rawPhone.length === 12) rawPhone = rawPhone.slice(2);
-
         const data = {
           name: r.data.name || '',
           address: r.data.address || '',
-          phone: rawPhone,
+          phone: hospitalPhoneForForm(r.data.phone),
           whatsapp_api_url: cfg.whatsapp_api_url || r.data.whatsapp_api_url || '',
           whatsapp_api_key: cfg.whatsapp_api_key || '',
           whatsapp_api_provider: cfg.whatsapp_api_provider || r.data.whatsapp_api_provider || '',
@@ -88,11 +87,6 @@ export default function HospitalSettingsTab() {
     setForm((prev) => ({ ...prev, [field]: val }));
   }
 
-  function normalizePhone(val) {
-    const digits = val.replace(/\D/g, '').slice(-10);
-    return digits.length === 10 ? `+91${digits}` : val.trim();
-  }
-
   function handleCancel() {
     if (savedForm) setForm(savedForm);
   }
@@ -102,12 +96,13 @@ export default function HospitalSettingsTab() {
     if (!canEditHospital) return;
     setSaving(true);
     try {
-      const payload = {
-        ...form,
-        phone: form.phone ? normalizePhone(form.phone) : '',
-      };
+      const phone = normalizeHospitalPhone(form.phone);
+      const payload = { ...form, phone };
+      if (form.phone === savedForm?.phone) delete payload.phone;
       await api.put(`/hospitals/${hospitalId}`, payload);
-      setSavedForm({ ...form });
+      const saved = { ...form, phone: hospitalPhoneForForm(phone) };
+      setForm(saved);
+      setSavedForm(saved);
       showToast('success', 'Settings Saved', 'Hospital settings and API configuration updated successfully.');
     } catch (err) {
       showToast('error', 'Save Failed', err.response?.data?.error || 'Failed to update hospital settings');
@@ -118,6 +113,11 @@ export default function HospitalSettingsTab() {
 
   async function handleTest() {
     if (!canEditHospital || !testNumber.trim()) return;
+    const number = normalizeWhatsappNumber(testNumber);
+    if (!number) {
+      showToast('error', 'Test Failed', WHATSAPP_NUMBER_HINT);
+      return;
+    }
     setTesting(true);
 
     const controller = new AbortController();
@@ -126,7 +126,7 @@ export default function HospitalSettingsTab() {
     try {
       const res = await api.post(
         `/hospitals/${hospitalId}/test-whatsapp`,
-        { test_number: normalizePhone(testNumber) },
+        { test_number: number },
         { signal: controller.signal }
       );
       clearTimeout(timer);
@@ -220,10 +220,10 @@ export default function HospitalSettingsTab() {
                     autoComplete="tel"
                     placeholder="98765 43210"
                     value={form.phone}
-                    onChange={(e) => set('phone', e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    onChange={(e) => set('phone', e.target.value.replace(/[^\d+\s()-]/g, '').slice(0, 20))}
                     disabled={!canEditHospital || saving}
                   />
-                  <span className="hint">Stored with the +91 country code.</span>
+                  <span className="hint">For a number outside India, start with + and the country code.</span>
                 </div>
               </div>
 
@@ -390,8 +390,7 @@ export default function HospitalSettingsTab() {
                       type="tel"
                       placeholder="98765 43210"
                       value={testNumber}
-                      onChange={(e) => setTestNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                      maxLength={10}
+                      onChange={(e) => setTestNumber(typedPhoneDigits(e.target.value))}
                       autoFocus
                       style={{ flex: 1 }}
                     />

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, ChevronRight, ChevronLeft, CheckCircle } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
+import { normalizeHospitalPhone, typedPhoneDigits } from '@/lib/utils/phone';
 import PasswordStrengthMeter, { evaluatePassword } from '@/components/PasswordStrengthMeter';
 
 export default function SetupPage() {
@@ -27,8 +28,7 @@ export default function SetupPage() {
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); setError(''); }
 
   function normalizePhone(val) {
-    const digits = val.replace(/\D/g, '').slice(-10);
-    return digits.length === 10 ? `+91${digits}` : val.trim();
+    return normalizeHospitalPhone(val);
   }
 
   function nextStep(e) {
@@ -193,8 +193,7 @@ export default function SetupPage() {
                       style={{ borderRadius: '0 var(--radius-sm) var(--radius-sm) 0' }}
                       placeholder="9876543210"
                       value={form.hospital_phone}
-                      onChange={e => set('hospital_phone', e.target.value.replace(/\D/g, '').slice(0, 10))}
-                      maxLength={10}
+                      onChange={e => set('hospital_phone', typedPhoneDigits(e.target.value))}
                     />
                   </div>
                 </div>

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
-import { normalizeWhatsappNumber } from '@/lib/utils/phone';
+import { normalizeWhatsappNumber, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 import { ageRange, childDobRange, eddRange, lmpRange } from '@/lib/utils/patientRules';
 
 export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
@@ -92,9 +92,11 @@ export default function EditPatientDrawer({ patient, onClose, onSuccess }) {
       return;
     }
 
-    const normalizedPhone = normalizeWhatsappNumber(form.whatsapp_number);
+    // An old wrong number must not stop the other details from being corrected.
+    const phoneChanged = form.whatsapp_number.trim() !== (patient.whatsapp_number || '');
+    const normalizedPhone = phoneChanged ? normalizeWhatsappNumber(form.whatsapp_number) : patient.whatsapp_number;
     if (!normalizedPhone) {
-      setError('Enter a valid 10-digit WhatsApp number');
+      setError(WHATSAPP_NUMBER_HINT);
       return;
     }
 

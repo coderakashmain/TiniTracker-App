@@ -75,6 +75,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
   const [query, setQuery]               = useState('');
   const [results, setResults]           = useState([]);
   const [staffResults, setStaffResults] = useState([]);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [loading, setLoading]           = useState(false);
   const [activeIdx, setActiveIdx]       = useState(0);
   const inputRef    = useRef(null);
@@ -137,7 +138,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
     try {
       const promises = [];
       if (canViewPatients) {
-        promises.push(api.get(`/patients?search=${encodeURIComponent(q)}&limit=7`).catch(() => ({ data: [] })));
+        promises.push(api.get(`/patients?search=${encodeURIComponent(q)}&limit=7`).catch(() => ({ data: [], failed: true })));
       } else {
         promises.push(Promise.resolve({ data: [] }));
       }
@@ -149,6 +150,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
       const [patientRes, staffRes] = await Promise.all(promises);
       const patients = patientRes.data?.patients || patientRes.data || [];
       setResults(Array.isArray(patients) ? patients : []);
+      setSearchFailed(Boolean(patientRes.failed));
       if (canViewStaff && staffRes) {
         const staffList = staffRes.data?.staff || staffRes.data || [];
         setStaffResults(Array.isArray(staffList) ? staffList : []);
@@ -379,7 +381,7 @@ function SpotlightModal({ onClose, isAdmin, user }) {
                         </div>
                         <div className="sp-item-info">
                           <span className="sp-item-label">{p.name}</span>
-                          <span className="sp-item-hint">{p.whatsapp_number || 'No number'}</span>
+                          <span className="sp-item-hint">{p.child_name ? `Child: ${p.child_name} · ` : ''}{p.whatsapp_number || 'No number'}</span>
                         </div>
                         <span className="sp-patient-type" style={{ color: typeColor }}>
                           <TypeIcon size={11} strokeWidth={2} />
@@ -422,8 +424,10 @@ function SpotlightModal({ onClose, isAdmin, user }) {
               {!loading && matchingLinks.length === 0 && staffResults.length === 0 && results.length === 0 && (
                 <div className="spotlight-empty">
                   <Search size={26} strokeWidth={1.3} />
-                  <span>No results found for &ldquo;{query}&rdquo;</span>
-                  <span className="spotlight-empty-hint">Try searching patient name, phone, staff member, or settings</span>
+                  {searchFailed
+                    ? <span>The search did not work. Check the internet connection and try again.</span>
+                    : <span>No results found for &ldquo;{query}&rdquo;</span>}
+                  <span className="spotlight-empty-hint">Try searching patient name, child name, phone, staff member, or settings</span>
                 </div>
               )}
             </>

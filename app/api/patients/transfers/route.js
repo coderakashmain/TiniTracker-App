@@ -4,7 +4,7 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { sequelize, Patient, Hospital, TransferRequest } from '@/lib/db/models/index';
 import { canAccessPatient, canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
 import { createAppNotif } from '@/lib/services/appNotif.service';
-import { normalizeWhatsappNumber } from '@/lib/utils/phone';
+import { normalizeWhatsappNumber, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 import { planLimitProblem } from '@/lib/utils/subscriptions';
 
 const RECENT_DAYS = 14;
@@ -108,7 +108,7 @@ export async function POST(request) {
     const patientName = String(body?.patient_name || '').trim().slice(0, 150);
     const patientType = body?.patient_type;
 
-    if (!number) return NextResponse.json({ error: 'A valid 10-digit WhatsApp number is required' }, { status: 400 });
+    if (!number) return NextResponse.json({ error: WHATSAPP_NUMBER_HINT }, { status: 400 });
     if (!patientName) return NextResponse.json({ error: 'The patient\'s name is required' }, { status: 400 });
     if (!['pregnant', 'immunization'].includes(patientType)) {
       return NextResponse.json({ error: 'patient_type must be pregnant or immunization' }, { status: 400 });

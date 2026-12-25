@@ -12736,6 +12736,18 @@ select.rpm-input::-ms-expand {
   color: #FFFFFF;
 }
 
+.ttd-toast-action {
+  margin-left: 12px;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 @media (max-width: 1320px) {
   .ttd-kpi-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

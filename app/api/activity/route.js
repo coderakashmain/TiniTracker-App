@@ -28,6 +28,9 @@ function describePatientEvent(h) {
   if (h.event_type === 'edd_updated') {
     return `EDD updated from ${d.old_edd || '—'} to ${d.new_edd || '—'}${d.source ? ` (${d.source})` : ''}${d.reason ? ` — "${d.reason}"` : ''}`;
   }
+  if (h.event_type === 'patient_edited' && d.visit_undone) {
+    return `Visit undone, it was recorded by mistake: ${d.visit_undone}`;
+  }
   if (h.event_type === 'patient_edited') {
     const fields = Array.isArray(d.fields_changed) ? d.fields_changed.join(', ') : 'details';
     return `Patient details updated: ${fields}${d.reason ? ` — "${d.reason}"` : ''}`;

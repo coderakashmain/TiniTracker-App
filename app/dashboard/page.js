@@ -33,6 +33,32 @@ function initials(name) {
     .toUpperCase();
 }
 
+/** Checking in saves the visit and messages the patient, so it asks first. */
+function CheckInDialog({ item, onCancel, onConfirm }) {
+  useEffect(() => {
+    const onKeyDown = (e) => { if (e.key === 'Escape') onCancel(); };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
+  return (
+    <div className="notif-modal-overlay" onClick={(e) => e.target === e.currentTarget && onCancel()}>
+      <div className="notif-modal-card" role="dialog" aria-modal="true" aria-labelledby="checkin-title" style={{ maxWidth: 420 }}>
+        <div id="checkin-title" style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--ttd-ink)' }}>
+          Check in {item.name}?
+        </div>
+        <p style={{ margin: 0, fontSize: '0.84rem', lineHeight: 1.55, color: 'var(--ttd-muted)' }}>
+          This saves the visit “{item.stageName}” as done today and sends the patient a WhatsApp message.
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem' }}>
+          <button type="button" className="ttd-btn ttd-btn-ghost" onClick={onCancel}>Cancel</button>
+          <button type="button" className="ttd-btn ttd-btn-primary" onClick={onConfirm} autoFocus>Yes, check in</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function parseDateOnly(value) {
   if (!value) return null;
   const [y, m, d] = String(value).slice(0, 10).split('-').map(Number);
@@ -168,6 +194,7 @@ export default function Dashboard() {
   const [search, setSearch]                   = useState('');
   const [checkingIn, setCheckingIn]           = useState(null);
   const [toast, setToast]                     = useState(null);
+  const [confirming, setConfirming]           = useState(null); // the visit waiting for a yes
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (silent) setRefreshing(true);
@@ -202,7 +229,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(null), 3400);
+    const timer = setTimeout(() => setToast(null), toast.undo ? 10_000 : 3400);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -273,12 +300,13 @@ export default function Dashboard() {
 
   async function handleCheckIn(item) {
     if (!item || item.status === 'visited' || checkingIn) return;
+    setConfirming(null);
     setCheckingIn(item.id);
     try {
       await api.put(`/patients/${item.patientId}/stages/${item.id}/visit`, {
         actual_visit_date: todayDateOnly(),
       });
-      setToast({ type: 'ok', message: `${item.name} checked in` });
+      setToast({ type: 'ok', message: `${item.name} checked in`, undo: item });
       await load({ silent: true });
     } catch (err) {
       setToast({
@@ -287,6 +315,17 @@ export default function Dashboard() {
       });
     } finally {
       setCheckingIn(null);
+    }
+  }
+
+  async function handleUndoCheckIn(item) {
+    setToast(null);
+    try {
+      await api.delete(`/patients/${item.patientId}/stages/${item.id}/visit`);
+      setToast({ type: 'ok', message: `Check-in of ${item.name} undone` });
+      await load({ silent: true });
+    } catch (err) {
+      setToast({ type: 'error', message: err?.response?.data?.error || 'Could not undo the check-in' });
     }
   }
 
@@ -398,7 +437,7 @@ export default function Dashboard() {
                   <div className="ttd-loading"><span className="ttd-spinner" /></div>
                 ) : clinicItems.length === 0 ? (
                   <div className="ttd-empty">
-                    <strong>No Patients Scheduled</strong>
+                    <strong>{stats ? 'No Patients Scheduled' : 'Could not load the clinic list'}</strong>
                    
                   </div>
                 ) : (
@@ -427,7 +466,7 @@ export default function Dashboard() {
                             type="button"
                             className="ttd-btn ttd-btn-small ttd-btn-ghost"
                             disabled={checkingIn === item.id}
-                            onClick={() => handleCheckIn(item)}
+                            onClick={() => setConfirming(item)}
                           >
                             {checkingIn === item.id ? 'Saving…' : 'Check in'}
                           </button>
@@ -698,7 +737,16 @@ export default function Dashboard() {
         {toast && (
           <div className={`ttd-toast${toast.type === 'error' ? ' is-error' : ''}`} role="status">
             {toast.message}
+            {toast.undo && (
+              <button type="button" className="ttd-toast-action" onClick={() => handleUndoCheckIn(toast.undo)}>
+                Undo
+              </button>
+            )}
           </div>
+        )}
+
+        {confirming && (
+          <CheckInDialog item={confirming} onCancel={() => setConfirming(null)} onConfirm={() => handleCheckIn(confirming)} />
         )}
       </div>
   );

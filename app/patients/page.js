@@ -256,6 +256,7 @@ export default function Patients() {
   const [sort,         setSort]         = useState('registered');
   const [counts,       setCounts]       = useState({ all: 0, pregnant: 0, immunization: 0 });
   const [loading,      setLoading]      = useState(true);
+  const [loadFailed,   setLoadFailed]   = useState(false);
   const [editingPatient, setEditingPatient] = useState(null);
   const openRegisterPatient = useUiStore((s) => s.openRegisterPatient);
 
@@ -291,8 +292,9 @@ export default function Patients() {
       if (res.data.counts) {
         setCounts(res.data.counts);
       }
+      setLoadFailed(false);
     } catch {
-      /* ignore */
+      if (request === lastRequest.current) setLoadFailed(true);
     } finally {
       if (request === lastRequest.current) setLoading(false);
     }
@@ -358,7 +360,7 @@ export default function Patients() {
   // Role-aware labels
   const searchPlaceholder = isDrPreg ? 'Search pregnant mothers by name, phone or ID...'
     : isDrImm ? 'Search child or parent by name, phone or ID...'
-    : 'Search by name, phone or ID...';
+    : 'Search by name, child, phone or ID...';
 
   if (sessionChecked && !canView) {
     return (
@@ -468,6 +470,16 @@ export default function Patients() {
           <div style={{ padding: '4rem', display: 'flex', justifyContent: 'center' }}>
             <div className="spinner" />
           </div>
+        ) : loadFailed ? (
+          <div className="empty-state" role="alert" style={{ padding: '3.5rem 1rem' }}>
+            <div className="empty-state-text" style={{ fontSize: '1rem', fontWeight: 600 }}>
+              The patient list could not be loaded
+            </div>
+            <div style={{ fontSize: '0.8125rem', color: '#64748b', marginBottom: '1.25rem' }}>
+              Your patients are safe. Check the internet connection and try again.
+            </div>
+            <button type="button" className="btn-new-patient" onClick={fetchPatients}>Try again</button>
+          </div>
         ) : patients.length === 0 ? (
           <div className="empty-state" style={{ padding: '3.5rem 1rem' }}>
             <div className="empty-state-icon">
@@ -533,6 +545,7 @@ export default function Patients() {
                           <PatientAvatar patient={p} />
                           <div>
                             <div className="patient-name-title">{p.name}</div>
+                            {p.child_name && <div className="patient-stage-sub" style={{ textTransform: 'none', letterSpacing: 0 }}>Child: {p.child_name}</div>}
                           </div>
                         </div>
                       </td>

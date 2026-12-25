@@ -36,6 +36,7 @@ export async function GET(request) {
       const q = `%${search.trim()}%`;
       patientWhere[Op.or] = [
         { name:            { [Op.like]: q } },
+        { child_name:      { [Op.like]: q } },
         { whatsapp_number: { [Op.like]: q } }
       ];
     }
