@@ -97,6 +97,7 @@ function PasswordField({ id, value, onChange, show, onToggle, placeholder, disab
 
 /* ── Add Staff Member Modal ── */
 function AddStaffModal({ onClose, onSuccess, availableRoles = [] }) {
+  const isAdminUser = useAuthStore((st) => st.user?.role === 'admin');
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'staff' });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -134,7 +135,7 @@ function AddStaffModal({ onClose, onSuccess, availableRoles = [] }) {
     { value: 'staff', label: 'Clinical Staff', sub: 'Access maternal & child records and manage reminders' },
     { value: 'doctor_pregnancy', label: 'Doctor – Pregnancy', sub: 'Dedicated antenatal & maternal pregnancy tracking' },
     { value: 'doctor_immunization', label: 'Doctor – Immunization', sub: 'Childhood vaccination & immunization schedule tracking' },
-    { value: 'admin', label: 'Hospital Admin', sub: 'Full administrative access over hospital staff & settings' },
+    ...(isAdminUser ? [{ value: 'admin', label: 'Hospital Admin', sub: 'Full administrative access over hospital staff & settings' }] : []),
     ...availableRoles.filter((r) => !['admin', 'staff', 'doctor_pregnancy', 'doctor_immunization'].includes(r.key)).map((r) => ({
       value: r.key,
       label: r.name,
@@ -260,6 +261,7 @@ function AddStaffModal({ onClose, onSuccess, availableRoles = [] }) {
 
 /* ── Edit Staff Member Modal ── */
 function EditStaffModal({ staffMember, onClose, onSuccess, availableRoles = [] }) {
+  const isAdminUser = useAuthStore((st) => st.user?.role === 'admin');
   const [form, setForm] = useState({
     name: staffMember?.name || '',
     email: staffMember?.email || '',
@@ -306,7 +308,7 @@ function EditStaffModal({ staffMember, onClose, onSuccess, availableRoles = [] }
     { value: 'staff', label: 'Clinical Staff', sub: 'Access maternal & child records and manage reminders' },
     { value: 'doctor_pregnancy', label: 'Doctor – Pregnancy', sub: 'Dedicated antenatal & maternal pregnancy tracking' },
     { value: 'doctor_immunization', label: 'Doctor – Immunization', sub: 'Childhood vaccination & immunization schedule tracking' },
-    { value: 'admin', label: 'Hospital Admin', sub: 'Full administrative access over hospital staff & settings' },
+    ...(isAdminUser ? [{ value: 'admin', label: 'Hospital Admin', sub: 'Full administrative access over hospital staff & settings' }] : []),
     ...availableRoles.filter((r) => !['admin', 'staff', 'doctor_pregnancy', 'doctor_immunization'].includes(r.key)).map((r) => ({
       value: r.key,
       label: r.name,
@@ -731,15 +733,17 @@ export default function StaffSettingsTab() {
                       </td>
                       {canEditStaff && (
                         <td className="c-act" style={{ textAlign: 'right' }}>
-                          <button
-                            type="button"
-                            className="linkbtn"
-                            onClick={() => setEditingStaff(member)}
-                            title={`Edit ${member.name}`}
-                          >
-                            <Pencil size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
-                            Edit
-                          </button>
+                          {(member.role !== 'admin' || user?.role === 'admin') && (
+                            <button
+                              type="button"
+                              className="linkbtn"
+                              onClick={() => setEditingStaff(member)}
+                              title={`Edit ${member.name}`}
+                            >
+                              <Pencil size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
+                              Edit
+                            </button>
+                          )}
                         </td>
                       )}
                     </tr>

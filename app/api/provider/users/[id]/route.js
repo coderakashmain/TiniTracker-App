@@ -37,6 +37,7 @@ export async function PATCH(request, { params }) {
         return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
       }
       updates.password_hash = await bcrypt.hash(new_password, 10);
+      updates.token_version = user.token_version + 1; // ends their open sessions
       // Ask them to change it after a reset unless the admin chose not to.
       updates.force_password_change = force_password_change === undefined ? true : Boolean(force_password_change);
     }

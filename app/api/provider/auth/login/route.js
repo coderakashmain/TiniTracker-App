@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { ProviderAdmin } from '@/lib/db/models/index';
 import { matchAndSyncEnvAdmin } from '@/lib/services/providerEnvAuth.service';
+import { checkLoginAttempts } from '@/lib/middleware/rateLimiter';
+import { getClientIp } from '@/lib/utils/clientIp';
 
 // POST /api/provider/auth/login
 export async function POST(request) {
@@ -12,6 +14,11 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Email and password required' }, { status: 400 });
 
     const cleanEmail = email.trim().toLowerCase();
+
+    const attempts = checkLoginAttempts(getClientIp(request), cleanEmail);
+    if (!attempts.allowed) {
+      return NextResponse.json({ error: attempts.errorMessage, retryAfter: attempts.retryAfter }, { status: 429 });
+    }
 
     // 1. Check if matching credentials are configured in .env / .env.local
     const envResult = await matchAndSyncEnvAdmin(cleanEmail, password);

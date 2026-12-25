@@ -8,7 +8,7 @@ import PasswordStrengthMeter, { evaluatePassword } from '@/components/PasswordSt
 
 export default function ChangePasswordPage() {
   const router    = useRouter();
-  const { user, setAuth } = useAuthStore();
+  const { user, setAuth, isRemembered, isHydrated, sessionChecked, refreshUser } = useAuthStore();
 
   const [form, setForm] = useState({ current: '', newPass: '', confirm: '' });
   const [showCurrent, setShowCurrent] = useState(false);
@@ -19,10 +19,13 @@ export default function ChangePasswordPage() {
 
   const isForced = user?.force_password_change === true;
 
-  // If not logged in, redirect to login
+  // Check the session first (a page refresh starts without a user), and only
+  // send people to login when there really is none.
   useEffect(() => {
-    if (!user && typeof window !== 'undefined') router.replace('/login');
-  }, [user]);
+    if (!isHydrated) return;
+    if (!sessionChecked) refreshUser();
+    else if (!user) router.replace('/login');
+  }, [isHydrated, sessionChecked, user, refreshUser, router]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -45,7 +48,7 @@ export default function ChangePasswordPage() {
 
       // Update stored user to clear the forced flag
       if (user) {
-        setAuth(null, { ...user, force_password_change: false }, true);
+        setAuth(null, { ...user, force_password_change: false }, isRemembered);
       }
 
       setSuccess(true);
@@ -114,7 +117,7 @@ export default function ChangePasswordPage() {
             {/* Current password */}
             <div>
               <label style={{ fontSize: '0.78rem', fontWeight: 600, color: '#64748b', display: 'block', marginBottom: '0.35rem' }}>
-                Current Password {isForced && '(the one provided by TiniTraker)'}
+                Current Password {isForced && '(the one you were given)'}
               </label>
               <div style={{ position: 'relative' }}>
                 <input

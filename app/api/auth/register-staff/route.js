@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { User, Role } from '@/lib/db/models/index';
-import { hasPermission } from '@/lib/utils/rbac';
+import { hasPermission, canManageRole } from '@/lib/utils/rbac';
 
 export async function POST(request) {
   const { user, errorResponse } = await withAuth(request);
@@ -31,12 +31,17 @@ export async function POST(request) {
       if (customRole) assignedRole = customRole.key;
     }
 
+    if (!(await canManageRole(user, assignedRole))) {
+      return NextResponse.json({ error: 'You cannot give someone a role with more access than your own' }, { status: 403 });
+    }
+
     const staff = await User.create({
       name,
       email,
       password_hash: hashed,
       role:          assignedRole,
-      hospital_id:   user.hospital_id
+      hospital_id:   user.hospital_id,
+      force_password_change: true, // the password typed here is temporary
     });
 
     return NextResponse.json(

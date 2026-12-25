@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { User } from '@/lib/db/models/index';
-import { hasPermission, isValidHospitalRole } from '@/lib/utils/rbac';
+import { sequelize, User, Hospital } from '@/lib/db/models/index';
+import { signUserToken, setSessionCookie } from '@/lib/utils/session';
+import { hasPermission, isValidHospitalRole, canManageRole } from '@/lib/utils/rbac';
 
 // GET /api/auth/staff/[id]
 export async function GET(request, { params }) {
@@ -57,6 +58,12 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: 'Access denied' }, { status: 403 });
     }
 
+    // Managing someone with more access would be a way to take that access over.
+    const isSelf = targetUser.id === user.id;
+    if (!isSelf && !(await canManageRole(user, targetUser.role))) {
+      return NextResponse.json({ error: 'You cannot edit someone who has more access than you' }, { status: 403 });
+    }
+
     const { name, email, role, password } = await request.json();
 
     // Update name
@@ -89,9 +96,14 @@ export async function PUT(request, { params }) {
     }
 
     // Update role
-    if (role !== undefined) {
+    const previousRole = targetUser.role;
+    if (role !== undefined && role !== previousRole) {
       if (!(await isValidHospitalRole(role, user.hospital_id))) {
         return NextResponse.json({ error: 'Invalid role specified' }, { status: 400 });
+      }
+
+      if (!(await canManageRole(user, role))) {
+        return NextResponse.json({ error: 'You cannot give someone a role with more access than your own' }, { status: 403 });
       }
 
       targetUser.role = role;
@@ -104,11 +116,36 @@ export async function PUT(request, { params }) {
       }
       const hashed = await bcrypt.hash(password, 12);
       targetUser.password_hash = hashed;
+      targetUser.token_version += 1; // ends their open sessions
+      if (!isSelf) targetUser.force_password_change = true;
     }
 
-    await targetUser.save();
+    // A hospital must always keep one admin who can sign in. The hospital row is
+    // locked so two admins can't step down at the same moment.
+    const saved = await sequelize.transaction(async (t) => {
+      if (previousRole === 'admin' && targetUser.role !== 'admin') {
+        await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+        const otherAdmins = await User.count({
+          where: {
+            hospital_id: user.hospital_id,
+            role: 'admin',
+            is_blocked: { [Op.not]: true },
+            id: { [Op.ne]: targetUser.id },
+          },
+          transaction: t,
+        });
+        if (otherAdmins === 0) return false;
+      }
+      await targetUser.save({ transaction: t });
+      return true;
+    });
+    if (!saved) {
+      return NextResponse.json({
+        error: 'This is the only admin of the hospital. Make someone else an admin first.',
+      }, { status: 409 });
+    }
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       id: targetUser.id,
       name: targetUser.name,
       email: targetUser.email,
@@ -116,6 +153,9 @@ export async function PUT(request, { params }) {
       hospital_id: targetUser.hospital_id,
       updatedAt: targetUser.updatedAt
     });
+    // Changing your own password here keeps you signed in on this device.
+    if (isSelf && password) setSessionCookie(res, signUserToken(targetUser));
+    return res;
   } catch (err) {
     if (err.name === 'SequelizeUniqueConstraintError') {
       return NextResponse.json({ error: 'Email is already in use' }, { status: 409 });

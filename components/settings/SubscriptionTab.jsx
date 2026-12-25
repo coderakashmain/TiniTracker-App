@@ -157,12 +157,14 @@ export default function SubscriptionTab() {
         <div className="billing-body">
           <div className="billing-hero">
             <div>
-              <span className="trial-tag">{isTrial ? 'Free Clinical Trial' : 'Active Subscriber'}</span>
+              <span className="trial-tag">{isTrial ? 'Free Clinical Trial' : currentSub?.is_expired ? 'Plan ended' : 'Active Subscriber'}</span>
               <div className="billing-days">
-                {daysLeft} days<small>{currentSub?.is_expired ? 'expired' : 'left'}</small>
+                {currentSub?.is_expired ? 'Ended' : <>{daysLeft} days<small>left</small></>}
               </div>
               <p className="billing-note">
-                {isTrial
+                {currentSub?.is_expired
+                  ? `Your ${planDisplayName()} ended on ${dateLabel(currentSub?.ends_at)}.`
+                  : isTrial
                   ? `Your full feature set is free until ${dateLabel(currentSub?.ends_at)}. Upgrade before the trial ends to keep automated reminders running.`
                   : `Your ${planDisplayName()} is active until ${dateLabel(currentSub?.ends_at)}.`}
               </p>
@@ -264,7 +266,8 @@ export default function SubscriptionTab() {
           <div className="plan-grid">
             {plans.map((plan) => {
               const isPopular = plan.popular;
-              const isCurrent = currentSub?.plan === plan.key;
+              const isSamePlan = currentSub?.plan === plan.key;
+              const isCurrent = isSamePlan && !currentSub.is_expired;
               const isPendingThisPlan = pendingReq && pendingReq.requested_plan === plan.key;
               const price = billingCycle === 'annual' ? Math.round(plan.annualPrice / 12) : plan.monthlyPrice;
               const billedText = billingCycle === 'annual'
@@ -310,7 +313,7 @@ export default function SubscriptionTab() {
                       className={`btn ${isPopular ? 'btn-primary' : 'btn-outline'}`}
                       onClick={() => openUpgradeModal(plan)}
                     >
-                      Request upgrade
+                      {isSamePlan ? 'Request renewal' : 'Request upgrade'}
                       <ArrowRight size={16} />
                     </button>
                   )}

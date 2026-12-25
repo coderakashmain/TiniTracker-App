@@ -3,6 +3,7 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { Subscription } from '@/lib/db/models/index';
 import { toPublicHospital } from '@/lib/utils/hospital';
 import { getUserPermissions } from '@/lib/utils/rbac';
+import { hasLivePlan } from '@/lib/utils/subscriptions';
 
 export async function GET(request) {
   const { user, errorResponse } = await withAuth(request);
@@ -57,6 +58,7 @@ export async function GET(request) {
       Hospital:              toPublicHospital(user.Hospital),
       force_password_change: user.force_password_change ?? false,
       subscription,
+      subscription_expired:  !(await hasLivePlan(user.hospital_id)),
       permissions,
     }
   });

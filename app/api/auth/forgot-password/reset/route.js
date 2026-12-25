@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { Op } from 'sequelize';
-import { User, Hospital, Subscription } from '@/lib/db/models/index';
+import { User, Hospital } from '@/lib/db/models/index';
 import { verifyOtp, deleteOtp } from '@/lib/otpStore';
+import { isAdmin } from '@/lib/utils/rbac';
+import { hasLivePlan } from '@/lib/utils/subscriptions';
+import { signUserToken, setSessionCookie } from '@/lib/utils/session';
 
 // POST /api/auth/forgot-password/reset
 // Body: { email, otp, new_password }
@@ -59,43 +60,33 @@ export async function POST(request) {
       }, { status: 403 });
     }
 
-    const today = new Date().toISOString().split('T')[0];
-    const activeSub = await Subscription.findOne({
-      where: {
-        hospital_id: user.hospital_id,
-        is_active:   true,
-        ends_at:     { [Op.gte]: today },
-      },
-    });
-
-    if (!activeSub) {
+    // Same rule as login: without a live plan only the admin gets in, to renew.
+    if (!isAdmin(user) && !(await hasLivePlan(user.hospital_id))) {
       return NextResponse.json({
         error:      'subscription_expired',
-        message:    "Your hospital's subscription has expired or is inactive. Please contact TiniTraker support to renew.",
+        message:    "Your hospital's subscription has expired or is inactive. Please ask your hospital admin to renew it.",
       }, { status: 403 });
     }
 
     // Hash and save new password
     const hash = await bcrypt.hash(new_password, 12);
-    await user.update({ password_hash: hash, force_password_change: false });
+    await user.update({
+      password_hash:         hash,
+      force_password_change: false,
+      token_version:         user.token_version + 1,
+    });
 
     // Defensive cleanup: verifyOtp already consumes the code, but delete the
     // namespaced reset entry again so no stale state can be reused.
     deleteOtp(`reset:${normalizedEmail}`);
 
     // Issue a JWT token so the user is automatically logged in
-    const payload = {
-      id: user.id,
-      type: 'user',
-      role: user.role,
-      hospital_id: user.hospital_id,
-    };
     const secret = process.env.JWT_SECRET;
     if (!secret || secret.length < 32) {
       console.error('[forgot-password/reset] JWT_SECRET is missing or shorter than 32 characters.');
       return NextResponse.json({ error: 'Server misconfiguration.' }, { status: 500 });
     }
-    const token = jwt.sign(payload, secret, { expiresIn: '7d' });
+    const token = signUserToken(user);
 
     const userData = {
       id: user.id,
@@ -114,13 +105,7 @@ export async function POST(request) {
       user: userData,
     });
 
-    res.cookies.set('tinitraker_token', token, {
-      path: '/',
-      maxAge: 30 * 24 * 60 * 60,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      httpOnly: true,
-    });
+    setSessionCookie(res, token);
 
     return res;
   } catch (err) {

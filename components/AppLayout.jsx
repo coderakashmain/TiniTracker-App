@@ -6,6 +6,7 @@ import { useUiStore } from '@/store/uiStore';
 import Sidebar from '@/components/Sidebar';
 import Topbar from '@/components/Topbar';
 import RegisterPatientModal from '@/components/RegisterPatientModal';
+import SubscriptionTab from '@/components/settings/SubscriptionTab';
 
 const PAGE_TITLES = {
   '/dashboard':     'Dashboard',
@@ -22,7 +23,7 @@ const SETTINGS_ROUTES = ['/hospitals', '/staff', '/settings', '/activity'];
 const BYPASS_ROUTES = ['/login', '/register', '/setup', '/change-password', '/provider'];
 
 export default function AppLayout({ children }) {
-  const { isAuthenticated, user, refreshUser, isHydrated, sessionChecked } = useAuthStore();
+  const { isAuthenticated, user, refreshUser, logout, isHydrated, sessionChecked } = useAuthStore();
   const registerPatientOpen = useUiStore((s) => s.registerPatientOpen);
   const registerPatientType = useUiStore((s) => s.registerPatientType);
   const closeRegisterPatient = useUiStore((s) => s.closeRegisterPatient);
@@ -69,6 +70,14 @@ export default function AppLayout({ children }) {
     }
   }, [isBypass, isHydrated, sessionChecked, isAuthenticated, router]);
 
+  // A temporary password has to be replaced before anything else opens.
+  const mustChangePassword = Boolean(user?.force_password_change);
+  useEffect(() => {
+    if (!isBypass && isHydrated && sessionChecked && isAuthenticated && mustChangePassword) {
+      router.replace('/change-password');
+    }
+  }, [isBypass, isHydrated, sessionChecked, isAuthenticated, mustChangePassword, router]);
+
   // Block users without settings.view from settings routes
   useEffect(() => {
     if (isBypass || !isHydrated || !sessionChecked || !isAuthenticated) return;
@@ -112,7 +121,7 @@ export default function AppLayout({ children }) {
   }
 
   // While waiting for hydration + server session validation, render loader.
-  if (!isHydrated || !sessionChecked || !isAuthenticated) {
+  if (!isHydrated || !sessionChecked || !isAuthenticated || mustChangePassword) {
     return (
       <div style={{
         minHeight: '100vh',
@@ -129,6 +138,32 @@ export default function AppLayout({ children }) {
           borderRadius: '50%',
           animation: 'spin 0.7s linear infinite',
         }} />
+      </div>
+    );
+  }
+
+  // The plan has ended: the admin can ask for a renewal, others can only wait.
+  if (user?.subscription_expired) {
+    return (
+      <div className="settings-v2" style={{ minHeight: '100vh', padding: '1.5rem 1rem' }}>
+        <div style={{ maxWidth: 1100, margin: '0 auto' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+            <div>
+              <h1 style={{ fontSize: '1.25rem', fontWeight: 700, margin: 0, color: 'var(--s-ink)' }}>Your plan has ended</h1>
+              <p style={{ margin: '0.3rem 0 0', fontSize: '0.9rem', color: 'var(--s-ink-2)' }}>
+                Your patient records are safe.{' '}
+                {user.role === 'admin'
+                  ? 'Choose a plan below to ask for a renewal; everything opens again once it is approved.'
+                  : 'Please ask your hospital admin to renew the plan.'}
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button type="button" className="btn btn-outline" onClick={refreshUser}>Check again</button>
+              <button type="button" className="btn btn-outline" onClick={logout}>Log out</button>
+            </div>
+          </div>
+          {user.role === 'admin' && <SubscriptionTab />}
+        </div>
       </div>
     );
   }

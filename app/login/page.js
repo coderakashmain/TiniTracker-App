@@ -360,7 +360,7 @@ function ForgotPasswordModal({ onClose, onSuccess }) {
    Main Login Form
 ───────────────────────────────────────────────────────────── */
 function LoginForm() {
-  const { isAuthenticated, setAuth, isHydrated } = useAuthStore();
+  const { isAuthenticated, user, setAuth, isHydrated } = useAuthStore();
   const router       = useRouter();
   const searchParams = useSearchParams();
   const fromSetup    = searchParams.get('setupComplete') === '1';
@@ -370,8 +370,10 @@ function LoginForm() {
 
   // Redirect if already logged in
   useEffect(() => {
-    if (isHydrated && isAuthenticated) router.replace('/dashboard');
-  }, [isHydrated, isAuthenticated, router]);
+    if (isHydrated && isAuthenticated) {
+      router.replace(user?.force_password_change ? '/change-password' : '/dashboard');
+    }
+  }, [isHydrated, isAuthenticated, user, router]);
 
   const [identifier, setIdentifier] = useState(prefilled);
   const [password, setPassword]     = useState('');

@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { User, Hospital, Subscription } from '@/lib/db/models/index';
+import { User, Hospital } from '@/lib/db/models/index';
 import { toPublicHospital } from '@/lib/utils/hospital';
 import { getPlatformSettings } from '@/lib/services/platformSettings.service';
-import { getUserPermissions } from '@/lib/utils/rbac';
+import { getUserPermissions, isAdmin } from '@/lib/utils/rbac';
+import { hasLivePlan } from '@/lib/utils/subscriptions';
+import { signUserToken, setSessionCookie } from '@/lib/utils/session';
+import { checkLoginAttempts } from '@/lib/middleware/rateLimiter';
+import { getClientIp } from '@/lib/utils/clientIp';
 
 export async function POST(request) {
   try {
@@ -22,6 +25,12 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Email/Username and password required' }, { status: 400 });
 
     const identifier = email.trim();
+
+    const attempts = checkLoginAttempts(getClientIp(request), identifier);
+    if (!attempts.allowed) {
+      return NextResponse.json({ error: attempts.errorMessage, retryAfter: attempts.retryAfter }, { status: 429 });
+    }
+
     const user = await User.findOne({
       where: {
         [Op.or]: [
@@ -52,30 +61,18 @@ export async function POST(request) {
     }
 
     // ── Subscription gate ──────────────────────────────────────────────────────
-    // Check if this hospital has an active, non-expired subscription.
-    // Skip the check for admins on a grace period? No — gate all roles equally.
-    const today = new Date().toISOString().split('T')[0];
-    const activeSub = await Subscription.findOne({
-      where: {
-        hospital_id: user.hospital_id,
-        is_active:   true,
-        ends_at:     { [Op.gte]: today },
-      }
-    });
-
-    if (!activeSub) {
+    // Without a live plan only the admin may sign in, and only reaches the
+    // renewal screen: every data API still answers subscription_expired.
+    const planExpired = !(await hasLivePlan(user.hospital_id));
+    if (planExpired && !isAdmin(user)) {
       return NextResponse.json({
         error:        'subscription_expired',
-        message:      'Your hospital\'s subscription has expired or is inactive. Please contact TiniTraker support to renew.',
+        message:      'Your hospital\'s subscription has expired or is inactive. Please ask your hospital admin to renew it.',
       }, { status: 403 });
     }
     // ─────────────────────────────────────────────────────────────────────────
 
-    const token = jwt.sign(
-      { id: user.id, type: 'user', role: user.role, hospital_id: user.hospital_id },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN }
-    );
+    const token = signUserToken(user);
 
     const permissions = await getUserPermissions(user);
 
@@ -93,17 +90,12 @@ export async function POST(request) {
         hospital_phone:        user.Hospital?.phone,
         Hospital:              toPublicHospital(user.Hospital),
         force_password_change: user.force_password_change ?? false,
+        subscription_expired:  planExpired,
         permissions,
       }
     });
 
-    res.cookies.set('tinitraker_token', token, {
-      path: '/',
-      maxAge: 30 * 24 * 60 * 60,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      httpOnly: true,
-    });
+    setSessionCookie(res, token);
 
     return res;
 

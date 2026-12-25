@@ -295,7 +295,17 @@ export async function proxy(request) {
     const rateLimitConfig = getRateLimitConfig(pathname);
     let rateCheck = null;
     if (rateLimitConfig) {
-      rateCheck = checkRateLimit(clientIp, rateLimitConfig);
+      // Signed-in people are counted one by one: a whole hospital often shares a
+      // single internet connection. Everyone else is counted by IP.
+      let userKey = null;
+      if (rateLimitConfig.category === 'provider_api') {
+        const provider = await verifyProviderToken(request);
+        if (provider) userKey = `provider:${provider.id}`;
+      } else if (rateLimitConfig.category === 'general_api') {
+        const appUser = await verifyAppToken(request);
+        if (appUser) userKey = `user:${appUser.id}`;
+      }
+      rateCheck = checkRateLimit(clientIp, rateLimitConfig, { userKey });
       if (!rateCheck.allowed) {
         return apiRateLimited(rateCheck, request);
       }
