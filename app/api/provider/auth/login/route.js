@@ -49,7 +49,7 @@ export async function POST(request) {
 
     // Separate JWT — type: 'provider' distinguishes from hospital user tokens
     const token = jwt.sign(
-      { id: admin.id, type: 'provider', role: admin.role },
+      { id: admin.id, type: 'provider', role: admin.role, tv: admin.token_version || 0 },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
     );

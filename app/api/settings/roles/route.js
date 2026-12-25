@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Role, RolePermission, User, sequelize } from '@/lib/db/models/index';
-import { DEFAULT_ROLES, ALL_PERMISSIONS, hasPermission, roleNameTaken } from '@/lib/utils/rbac';
+import { DEFAULT_ROLES, ALL_PERMISSIONS, getUserPermissions, hasPermission, roleNameTaken } from '@/lib/utils/rbac';
 import { nameProblem } from '@/lib/utils/patientRules';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 
@@ -126,11 +126,14 @@ export async function POST(request) {
       }
     }
 
+    // Nobody can put more into a new role than they have themselves.
+    const mine = await getUserPermissions(user);
+
     const permsToCreate = ALL_PERMISSIONS.map(permKey => ({
       hospital_id: user.hospital_id,
       role_key: roleKey,
       permission_key: permKey,
-      enabled: templatePerms[permKey] ?? false,
+      enabled: Boolean(templatePerms[permKey] && mine[permKey]),
     }));
 
     await RolePermission.bulkCreate(permsToCreate);

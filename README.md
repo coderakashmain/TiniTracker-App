@@ -160,7 +160,7 @@ See [`.env.example`](.env.example) for the full list. Key variables:
 | `JWT_EXPIRES_IN` | Token lifetime (e.g. `7d`) |
 | `PROVIDER_ADMIN_EMAIL / PASSWORD` | Primary superadmin credentials |
 | `CORS_ORIGIN` | Comma-separated allowed origins (include `tinitracker-admin` URL, e.g. `http://localhost:3001`) |
-| `TRUST_PROXY` | Set to `1` behind a reverse proxy (e.g. nginx) |
+| `TRUST_PROXY` | Set to `true` behind a reverse proxy (e.g. nginx). The proxy must send `X-Forwarded-For` (`$proxy_add_x_forwarded_for`) and `X-Real-IP` (`$remote_addr`) |
 | `SETUP_TOKEN` | Secret token to initiate hospital self-registration setup |
 | `WHATSAPP_API_URL / KEY` | Global WhatsApp provider fallback |
 | `NEXT_PUBLIC_APP_NAME` | App name shown in the UI |

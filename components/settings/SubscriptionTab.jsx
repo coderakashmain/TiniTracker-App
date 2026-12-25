@@ -100,6 +100,12 @@ export default function SubscriptionTab() {
   const currentSub = subData?.subscription;
   const pendingReq = subData?.pending_request;
   const plans = subData?.available_plans || [];
+  // What paying yearly really saves, from the prices themselves.
+  const savings = plans.filter((p) => p.monthlyPrice > 0).map((p) => Math.round((1 - p.annualPrice / (p.monthlyPrice * 12)) * 100));
+  const saving = Math.max(0, ...savings);
+  const annualLabel = saving > 0
+    ? `Annual · save ${savings.every((s) => s === saving) ? '' : 'up to '}${saving}%`
+    : 'Annual';
   const isTrial = currentSub?.is_trial ?? true;
   const daysLeft = currentSub?.days_remaining ?? 0;
 
@@ -258,7 +264,7 @@ export default function SubscriptionTab() {
                   checked={billingCycle === 'annual'}
                   onChange={() => setBillingCycle('annual')}
                 />
-                Annual · save 17%
+                {annualLabel}
               </label>
             </div>
           </div>
@@ -358,7 +364,7 @@ export default function SubscriptionTab() {
                       </label>
                       <label className="radio-option">
                         <input type="radio" name="modal-billing-cycle" value="annual" checked={billingCycle === 'annual'} onChange={() => setBillingCycle('annual')} />
-                        Annual · save 17%
+                        {annualLabel}
                       </label>
                     </div>
                   </div>

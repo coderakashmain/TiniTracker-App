@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Role, RolePermission } from '@/lib/db/models/index';
-import { PERMISSION_GROUPS, ALL_PERMISSIONS, DEFAULT_ROLE_PERMISSIONS, ROLES, hasPermission } from '@/lib/utils/rbac';
+import { PERMISSION_GROUPS, ALL_PERMISSIONS, DEFAULT_ROLES, DEFAULT_ROLE_PERMISSIONS, ROLES, hasPermission, permissionChangeProblem } from '@/lib/utils/rbac';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 
 // GET /api/settings/permissions — Fetch full permission matrix
@@ -51,7 +51,7 @@ export async function GET(request) {
 
     // Override with DB values
     for (const p of dbPerms) {
-      if (matrix[p.role_key]) {
+      if (matrix[p.role_key] && ALL_PERMISSIONS.includes(p.permission_key)) {
         // Keep admin locked to true
         if (p.role_key === ROLES.ADMIN) {
           matrix[p.role_key][p.permission_key] = true;
@@ -94,52 +94,51 @@ export async function PUT(request) {
     const { role_key, permissions, bulkMatrix } = await request.json();
 
     // Support single role update or full matrix update
-    const updates = [];
-
+    let wanted;
     if (role_key && permissions) {
       if (role_key === ROLES.ADMIN) {
         return NextResponse.json({ error: 'Admin permissions are permanently enabled and cannot be altered.' }, { status: 400 });
       }
-
-      for (const [permKey, isEnabled] of Object.entries(permissions)) {
-        updates.push({
-          hospital_id: user.hospital_id,
-          role_key,
-          permission_key: permKey,
-          enabled: Boolean(isEnabled),
-        });
-      }
+      wanted = { [role_key]: permissions };
     } else if (bulkMatrix) {
-      for (const [rKey, permObj] of Object.entries(bulkMatrix)) {
-        if (rKey === ROLES.ADMIN) continue; // Skip admin
-        for (const [permKey, isEnabled] of Object.entries(permObj)) {
-          updates.push({
-            hospital_id: user.hospital_id,
-            role_key: rKey,
-            permission_key: permKey,
-            enabled: Boolean(isEnabled),
-          });
-        }
-      }
+      wanted = bulkMatrix;
     } else {
       return NextResponse.json({ error: 'Invalid update payload' }, { status: 400 });
     }
 
-    // Upsert permissions
-    for (const item of updates) {
-      const [record] = await RolePermission.findOrCreate({
-        where: {
-          hospital_id: item.hospital_id,
-          role_key: item.role_key,
-          permission_key: item.permission_key,
-        },
-        defaults: item,
-      });
+    const [hospitalRoles, saved] = await Promise.all([
+      Role.findAll({ where: { hospital_id: user.hospital_id }, attributes: ['key'] }),
+      RolePermission.findAll({ where: { hospital_id: user.hospital_id } }),
+    ]);
+    const roleKeys = new Set([...DEFAULT_ROLES, ...hospitalRoles].map((r) => r.key));
+    const rows = new Map(saved.map((r) => [`${r.role_key}|${r.permission_key}`, r]));
 
-      if (record.enabled !== item.enabled) {
-        record.enabled = item.enabled;
-        await record.save();
+    // The page sends every checkbox, so pick out what is really different.
+    const changes = [];
+    for (const [rKey, permObj] of Object.entries(wanted)) {
+      if (rKey === ROLES.ADMIN) continue; // always has everything
+      if (!roleKeys.has(rKey)) {
+        return NextResponse.json({ error: 'Role not found' }, { status: 404 });
       }
+      for (const [permKey, isEnabled] of Object.entries(permObj || {})) {
+        if (!ALL_PERMISSIONS.includes(permKey)) {
+          return NextResponse.json({ error: `Unknown permission: ${permKey}` }, { status: 400 });
+        }
+        const row = rows.get(`${rKey}|${permKey}`);
+        const current = Boolean(row ? row.enabled : DEFAULT_ROLE_PERMISSIONS[rKey]?.[permKey]);
+        if (current !== Boolean(isEnabled)) {
+          changes.push({ role_key: rKey, permission_key: permKey, enabled: Boolean(isEnabled) });
+        }
+      }
+    }
+
+    const problem = await permissionChangeProblem(user, changes);
+    if (problem) return NextResponse.json({ error: problem }, { status: 403 });
+
+    for (const { role_key: roleKey, permission_key, enabled } of changes) {
+      const where = { hospital_id: user.hospital_id, role_key: roleKey, permission_key };
+      const [record] = await RolePermission.findOrCreate({ where, defaults: { ...where, enabled } });
+      if (record.enabled !== enabled) await record.update({ enabled });
     }
 
     return NextResponse.json({ message: 'Permissions updated successfully' });

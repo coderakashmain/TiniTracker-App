@@ -225,8 +225,28 @@ export default function SettingsPage() {
     [sysConfig, initialSysConfig]
   );
 
+  // Roles with a settings or staff permission this person lacks can't be changed by them.
+  const lockedRoles = useMemo(() => {
+    if (isAdminUser) return new Set();
+    const outranks = (perms) => Object.keys(perms).some(
+      (key) => /^(settings|staff)\./.test(key) && perms[key] && !hasUserPermission(user, key)
+    );
+    return new Set(Object.keys(initialMatrix).filter((key) => key === user?.role || outranks(initialMatrix[key])));
+  }, [initialMatrix, isAdminUser, user]);
+
+  /** Why this person can't change this checkbox, or null. The server checks the same. */
+  function permissionLock(roleKey, permKey) {
+    if (roleKey === 'admin') return 'Admin permissions are permanent';
+    if (roleKey === user?.role) return 'You cannot change the permissions of your own role';
+    if (lockedRoles.has(roleKey)) return 'This role has more access than yours';
+    if (!hasUserPermission(user, permKey) && !initialMatrix[roleKey]?.[permKey]) {
+      return 'You can only switch on permissions that you have yourself';
+    }
+    return null;
+  }
+
   function togglePermission(roleKey, permKey) {
-    if (roleKey === 'admin') return;
+    if (permissionLock(roleKey, permKey)) return;
     setPermMatrix((prev) => {
       const roleMap = { ...(prev[roleKey] || {}) };
       roleMap[permKey] = !roleMap[permKey];
@@ -554,16 +574,17 @@ export default function SettingsPage() {
                               {displayedRoles.map((r) => {
                                 const isAdmin = r.key === 'admin';
                                 const isChecked = isAdmin || Boolean(permMatrix[r.key]?.[perm.key]);
+                                const lock = permissionLock(r.key, perm.key);
                                 return (
                                   <label
                                     key={`${r.key}-${perm.key}`}
-                                    className={`perm-cell${isAdmin ? ' is-locked' : ''}`}
-                                    title={isAdmin ? `Admin permissions are permanent` : `Toggle ${perm.label} for ${r.name}`}
+                                    className={`perm-cell${isAdmin ? ' is-locked' : lock ? ' is-off-limits' : ''}`}
+                                    title={lock || `Toggle ${perm.label} for ${r.name}`}
                                   >
                                     <input
                                       type="checkbox"
                                       checked={isChecked}
-                                      disabled={isAdmin}
+                                      disabled={Boolean(lock)}
                                       onChange={() => togglePermission(r.key, perm.key)}
                                       aria-label={`${r.name}: ${perm.label}`}
                                     />

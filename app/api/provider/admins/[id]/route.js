@@ -60,6 +60,7 @@ export async function PATCH(request, { params }) {
         return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
       }
       targetAdmin.password_hash = await bcrypt.hash(password, 10);
+      targetAdmin.token_version = (targetAdmin.token_version || 0) + 1; // ends their open sessions
     }
 
     await targetAdmin.save();

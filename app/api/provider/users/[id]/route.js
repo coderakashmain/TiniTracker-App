@@ -1,10 +1,29 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
+import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
-import { AppNotificationRead, User, Hospital } from '@/lib/db/models/index';
+import { sequelize, AppNotificationRead, User, Hospital } from '@/lib/db/models/index';
 import { isValidHospitalRole } from '@/lib/utils/rbac';
 import { emailProblem, handleApiError } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
+
+/**
+ * True when nobody else in this person's hospital is an admin who can sign in.
+ * The hospital row is locked, so two changes at once can't remove both admins.
+ */
+async function isOnlyAdmin(user, transaction) {
+  await Hospital.findByPk(user.hospital_id, { transaction, lock: transaction.LOCK.UPDATE });
+  const others = await User.count({
+    where: {
+      hospital_id: user.hospital_id,
+      role: 'admin',
+      is_blocked: { [Op.not]: true },
+      id: { [Op.ne]: user.id },
+    },
+    transaction,
+  });
+  return others === 0;
+}
 
 // PATCH /api/provider/users/[id] — update user credentials or role
 export async function PATCH(request, { params }) {
@@ -47,7 +66,18 @@ export async function PATCH(request, { params }) {
       updates.force_password_change = force_password_change === undefined ? true : Boolean(force_password_change);
     }
 
-    await user.update(updates);
+    const losesAdmin = user.role === 'admin' && user.hospital_id && role !== undefined && role !== 'admin';
+    const refused = await sequelize.transaction(async (t) => {
+      if (losesAdmin && (await isOnlyAdmin(user, t))) return true;
+      await user.update(updates, { transaction: t });
+      return false;
+    });
+    if (refused) {
+      return NextResponse.json(
+        { error: 'This is the only admin of the hospital. Make someone else an admin first.' },
+        { status: 409 }
+      );
+    }
 
     return NextResponse.json({
       message: new_password ? 'User updated and password reset successfully' : 'User profile updated',
@@ -84,20 +114,19 @@ export async function DELETE(request, { params }) {
 
     // Guard: do not allow deleting the only admin of a hospital.
     // A hospital with zero admins would be unmanageable.
-    if (user.role === 'admin' && user.hospital_id) {
-      const adminCount = await User.count({
-        where: { hospital_id: user.hospital_id, role: 'admin' },
-      });
-      if (adminCount <= 1) {
-        return NextResponse.json(
-          { error: 'Cannot delete the only administrator for this hospital. Assign another admin first.' },
-          { status: 400 }
-        );
-      }
+    const refused = await sequelize.transaction(async (t) => {
+      if (user.role === 'admin' && user.hospital_id && (await isOnlyAdmin(user, t))) return true;
+      await AppNotificationRead.destroy({ where: { user_id: user.id }, transaction: t });
+      await user.destroy({ transaction: t });
+      return false;
+    });
+    if (refused) {
+      return NextResponse.json(
+        { error: 'Cannot delete the only administrator for this hospital. Assign another admin first.' },
+        { status: 400 }
+      );
     }
 
-    await AppNotificationRead.destroy({ where: { user_id: user.id } });
-    await user.destroy();
     return NextResponse.json({ message: `User "${user.name}" removed successfully` });
   } catch (err) {
     return handleApiError(err, 'Failed to delete user', '[DELETE /provider/users/[id]]');
