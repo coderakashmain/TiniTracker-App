@@ -10,7 +10,8 @@ import {
   Payment,
   AppNotification,
 } from '@/lib/db/models/index';
-import { currentPlan } from '@/lib/utils/subscriptions';
+import { currentPlan, todayStr } from '@/lib/utils/subscriptions';
+import { dayEnd, dayStart } from '@/lib/utils/dates';
 
 function escapeCsvValue(val) {
   if (val === null || val === undefined) return '""';
@@ -45,17 +46,17 @@ export async function GET(request) {
     const endDate = searchParams.get('endDate');
 
     const dateFilter = {};
-    if (startDate) dateFilter[Op.gte] = new Date(startDate);
-    if (endDate) {
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
-      dateFilter[Op.lte] = e;
-    }
+    if (startDate) dateFilter[Op.gte] = dayStart(startDate);
+    if (endDate) dateFilter[Op.lte] = dayEnd(endDate);
+    // Payment and plan dates are plain days without a time.
+    const dayFilter = {};
+    if (startDate) dayFilter[Op.gte] = startDate;
+    if (endDate) dayFilter[Op.lte] = endDate;
 
     let headers = [];
     let rows = [];
     let filename = `tinitraker_${type}_export_${Date.now()}`;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayStr();
 
     // ───────────────────────────────────────────────────────────────────────────
     // 1. HOSPITALS MASTER REGISTRY
@@ -121,7 +122,7 @@ export async function GET(request) {
     else if (type === 'revenue') {
       const where = {};
       if (hospitalId && hospitalId !== 'ALL') where.hospital_id = hospitalId;
-      if (startDate || endDate) where.payment_date = dateFilter;
+      if (startDate || endDate) where.payment_date = dayFilter;
 
       const payments = await Payment.findAll({
         where,
@@ -155,7 +156,7 @@ export async function GET(request) {
     else if (type === 'subscriptions') {
       const where = {};
       if (hospitalId && hospitalId !== 'ALL') where.hospital_id = hospitalId;
-      if (startDate || endDate) where.ends_at = dateFilter;
+      if (startDate || endDate) where.ends_at = dayFilter;
 
       const subs = await Subscription.findAll({
         where,

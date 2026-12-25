@@ -646,6 +646,8 @@
 .settings-v2 .audit-icon.cat-delivery { background: var(--s-imm-soft); color: var(--s-imm); }
 .settings-v2 .cat-stage .audit-icon,
 .settings-v2 .audit-icon.cat-stage { background: var(--s-warn-soft); color: var(--s-warn); }
+.settings-v2 .cat-patient .audit-icon,
+.settings-v2 .audit-icon.cat-patient { background: var(--s-brand-soft); color: var(--s-brand-dark); }
 .settings-v2 .cat-notification .audit-icon,
 .settings-v2 .audit-icon.cat-notification { background: var(--s-surface-2); color: var(--s-ink-2); }
 .settings-v2 .cat-all .audit-icon,
@@ -657,6 +659,7 @@
 .settings-v2 .cat-tag.cat-registration { background: var(--s-brand-soft); color: #0a5749; }
 .settings-v2 .cat-tag.cat-delivery { background: var(--s-imm-soft); color: var(--s-imm); }
 .settings-v2 .cat-tag.cat-stage { background: var(--s-warn-soft); color: var(--s-warn); }
+.settings-v2 .cat-tag.cat-patient { background: var(--s-brand-soft); color: #0a5749; }
 .settings-v2 .cat-tag.cat-notification { background: var(--s-surface-2); color: var(--s-ink-2); }
 .settings-v2 .cat-tag.cat-all { background: var(--s-surface-2); color: var(--s-ink-2); }
 .settings-v2 .audit-detail { font: 400 12px/1.5 var(--s-font); color: var(--s-ink-2); margin-top: 3px; max-width: 82ch; }

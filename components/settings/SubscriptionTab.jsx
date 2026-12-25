@@ -119,8 +119,8 @@ export default function SubscriptionTab() {
   };
 
   const planKey = currentSub?.plan || 'free_trial';
-  const patientLimit = planKey === 'starter' ? '250' : 'Unlimited';
-  const staffLimit = planKey === 'starter' ? '3' : 'Unlimited';
+  const patientLimit = usage.limits?.patients || 'Unlimited';
+  const staffLimit = usage.limits?.staff || 'Unlimited';
 
   const dateLabel = (value) => {
     if (!value) return '—';
@@ -183,7 +183,7 @@ export default function SubscriptionTab() {
                   <div className="usage-value">
                     {usage.patients} <small>/ {patientLimit}</small>
                   </div>
-                  <div className="usage-label">Tracked Patients</div>
+                  <div className="usage-label">Active Patients</div>
                 </div>
               </div>
 
@@ -211,7 +211,7 @@ export default function SubscriptionTab() {
                   <div className="usage-value">
                     {usage.staff_count} <small>/ {staffLimit}</small>
                   </div>
-                  <div className="usage-label">Active Team Members</div>
+                  <div className="usage-label">Staff & Doctors (admins not counted)</div>
                 </div>
               </div>
             </div>

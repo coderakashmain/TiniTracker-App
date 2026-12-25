@@ -5,6 +5,7 @@ import { Hospital, User, Subscription, sequelize } from '@/lib/db/models/index';
 import { isEmailVerified, deleteOtp } from '@/lib/otpStore';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 import { getPlatformSettings } from '@/lib/services/platformSettings.service';
+import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
 export async function POST(request) {
   try {
@@ -119,18 +120,14 @@ export async function POST(request) {
       const trialDays = Number(platformSettings.default_trial_days) > 0
         ? Number(platformSettings.default_trial_days)
         : 14;
-      const today    = new Date();
-      const trialEnd = new Date(today);
-      trialEnd.setDate(trialEnd.getDate() + trialDays);
-
-      const toDateStr = (d) => d.toISOString().split('T')[0]; // YYYY-MM-DD
+      const today = todayDateOnly();
 
       await Subscription.create({
         hospital_id: createdHospital.id,
         plan:        'free_trial',
         billing_cycle: 'monthly',
-        starts_at:   toDateStr(today),
-        ends_at:     toDateStr(trialEnd),
+        starts_at:   today,
+        ends_at:     addDaysToDateOnly(today, trialDays),
         is_active:   true,
         notes:       `Self-registered via ${trialDays}-day free trial`,
         created_by:  null,

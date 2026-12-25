@@ -177,7 +177,7 @@ export default function Dashboard() {
       const [statsRes, activityRes, patientsRes] = await Promise.all([
         api.get('/patients/dashboard-stats'),
         api.get(`/patients/dashboard-activity?range=${scheduleRangeRef.current}`),
-        api.get('/patients?limit=5&sort=registered'),
+        api.get('/patients?limit=5&sort=registered&status=active'),
       ]);
       setStats(statsRes.data);
       setActivity(activityRes.data);

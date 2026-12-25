@@ -7,6 +7,7 @@ import { signUserToken, setSessionCookie } from '@/lib/utils/session';
 import { hasPermission, isValidHospitalRole, canManageRole } from '@/lib/utils/rbac';
 import { emailProblem, passwordProblem } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
+import { planLimitProblem } from '@/lib/utils/subscriptions';
 
 // GET /api/auth/staff/[id]
 export async function GET(request, { params }) {
@@ -121,7 +122,7 @@ export async function PUT(request, { params }) {
 
     // A hospital must always keep one admin who can sign in. The hospital row is
     // locked so two admins can't step down at the same moment.
-    const saved = await sequelize.transaction(async (t) => {
+    const problem = await sequelize.transaction(async (t) => {
       if (previousRole === 'admin' && targetUser.role !== 'admin') {
         await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
         const otherAdmins = await User.count({
@@ -133,16 +134,15 @@ export async function PUT(request, { params }) {
           },
           transaction: t,
         });
-        if (otherAdmins === 0) return false;
+        if (otherAdmins === 0) return 'This is the only admin of the hospital. Make someone else an admin first.';
+        // Admins are not counted in the plan's staff accounts, so this adds one.
+        const planProblem = await planLimitProblem(user.hospital_id, 'staff', { transaction: t });
+        if (planProblem) return planProblem;
       }
       await targetUser.save({ transaction: t });
-      return true;
+      return null;
     });
-    if (!saved) {
-      return NextResponse.json({
-        error: 'This is the only admin of the hospital. Make someone else an admin first.',
-      }, { status: 409 });
-    }
+    if (problem) return NextResponse.json({ error: problem }, { status: 409 });
 
     const res = NextResponse.json({
       id: targetUser.id,

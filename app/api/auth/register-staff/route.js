@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { User } from '@/lib/db/models/index';
+import { sequelize, Hospital, User } from '@/lib/db/models/index';
 import { hasPermission, canManageRole, isValidHospitalRole } from '@/lib/utils/rbac';
 import { emailProblem, passwordProblem } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
+import { planLimitProblem } from '@/lib/utils/subscriptions';
 
 export async function POST(request) {
   const { user, errorResponse } = await withAuth(request);
@@ -28,14 +29,26 @@ export async function POST(request) {
     }
 
     const hashed = await bcrypt.hash(password, 12);
-    const staff = await User.create({
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      password_hash: hashed,
-      role:          assignedRole,
-      hospital_id:   user.hospital_id,
-      force_password_change: true, // the password typed here is temporary
+    const { staff, planProblem } = await sequelize.transaction(async (t) => {
+      if (assignedRole !== 'admin') {
+        await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+        const problem = await planLimitProblem(user.hospital_id, 'staff', { transaction: t });
+        if (problem) return { planProblem: problem };
+      }
+      return {
+        staff: await User.create({
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          password_hash: hashed,
+          role:          assignedRole,
+          hospital_id:   user.hospital_id,
+          force_password_change: true, // the password typed here is temporary
+        }, { transaction: t }),
+      };
     });
+    if (planProblem) {
+      return NextResponse.json({ error: planProblem, code: 'plan_limit' }, { status: 409 });
+    }
 
     return NextResponse.json(
       { id: staff.id, name: staff.name, email: staff.email, role: staff.role },

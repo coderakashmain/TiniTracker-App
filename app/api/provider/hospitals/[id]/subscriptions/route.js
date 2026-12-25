@@ -3,6 +3,7 @@ import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { Hospital, Subscription, sequelize } from '@/lib/db/models/index';
 import { normalizePlanKey, normalizeBillingCycle, PLAN_KEYS } from '@/lib/utils/plans';
 import { handleApiError, indiaToday, planDatesProblem } from '@/lib/utils/validation';
+import { addDaysToDateOnly } from '@/lib/utils/dates';
 
 // POST /api/provider/hospitals/[id]/subscriptions — create/renew a subscription for a hospital
 export async function POST(request, { params }) {
@@ -37,7 +38,7 @@ export async function POST(request, { params }) {
       // Renewing early must not cost the hospital the days it still has: add
       // whatever is left on the running plan to the new end date.
       if (carry_over) {
-        const today = new Date().toISOString().slice(0, 10);
+        const today = indiaToday();
         const current = await Subscription.findOne({
           where: { hospital_id: id, is_active: true },
           order: [['ends_at', 'DESC']],
@@ -46,9 +47,7 @@ export async function POST(request, { params }) {
         const from = starts_at > today ? starts_at : today;
         if (current && current.ends_at > from) {
           carriedDays = Math.round((Date.parse(current.ends_at) - Date.parse(from)) / 86400000);
-          const end = new Date(ends_at);
-          end.setUTCDate(end.getUTCDate() + carriedDays);
-          finalEndsAt = end.toISOString().slice(0, 10);
+          finalEndsAt = addDaysToDateOnly(ends_at, carriedDays);
         }
       }
 

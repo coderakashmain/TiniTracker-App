@@ -20,10 +20,10 @@ const TYPE_CFG = {
   reminder_1d:        { icon: Bell,        category: 'notification', label: 'Reminder (1d)' },
   reminder_today:     { icon: Bell,        category: 'notification', label: 'Reminder Today' },
   missed:             { icon: Bell,        category: 'notification', label: 'Missed Visit' },
-  edd_updated:        { icon: Calendar,    category: 'stage',        label: 'EDD Updated' },
-  patient_edited:     { icon: User,        category: 'stage',        label: 'Patient Edited' },
-  hospital_transferred:{ icon: Activity,   category: 'stage',        label: 'Hospital Transfer' },
-  patient_status_changed:{ icon: User,     category: 'stage',        label: 'Status Changed' },
+  edd_updated:        { icon: Calendar,    category: 'patient',        label: 'EDD Updated' },
+  patient_edited:     { icon: User,        category: 'patient',        label: 'Patient Edited' },
+  hospital_transferred:{ icon: Activity,   category: 'patient',        label: 'Hospital Transfer' },
+  patient_status_changed:{ icon: User,     category: 'patient',        label: 'Status Changed' },
   manual:             { icon: Bell,        category: 'notification', label: 'Manual Message' },
 };
 
@@ -32,6 +32,7 @@ const FILTER_TABS = [
   { key: 'registration', label: 'Registrations', category: 'registration' },
   { key: 'delivery',     label: 'Deliveries',    category: 'delivery' },
   { key: 'stage',        label: 'Stage Actions', category: 'stage' },
+  { key: 'patient',      label: 'Patient Records', category: 'patient' },
   { key: 'notification', label: 'Notifications', category: 'notification' },
 ];
 
@@ -56,7 +57,7 @@ function formatTime(value) {
 }
 
 function dayKey(value) {
-  return new Date(value).toISOString().slice(0, 10);
+  return new Date(value).toLocaleDateString('en-CA'); // same clock as the times shown
 }
 
 function LogIcon({ category }) {

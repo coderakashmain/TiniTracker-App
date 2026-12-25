@@ -1594,6 +1594,7 @@ export default function PatientDetail() {
                   delivery_recorded:    { label: 'Delivery recorded',      cat: 'record', catLabel: 'Record' },
                   hospital_transferred: { label: 'Hospital transfer',      cat: 'system', catLabel: 'System' },
                   patient_edited:       { label: 'Patient details edited', cat: 'system', catLabel: 'System' },
+                  patient_status_changed: { label: 'Status changed',       cat: 'system', catLabel: 'System' },
                   note_added:           { label: 'Note added',             cat: 'record', catLabel: 'Record' },
                 };
                 const meta = EVENT_META[evt.event_type] || { label: evt.event_type, cat: 'system', catLabel: 'System' };
@@ -1615,6 +1616,11 @@ export default function PatientDetail() {
                 if (evt.event_type === 'edd_updated')       description = `${fmt(data.old_edd)} → ${fmt(data.new_edd)}${data.source ? ` (${data.source})` : ''}`;
                 if (evt.event_type === 'delivery_recorded') description = `${data.child_name || 'Baby'} · DOB ${fmt(data.child_dob)}`;
                 if (evt.event_type === 'hospital_transferred') description = `From ${data.from_hospital_name || `hospital #${data.from_hospital_id}`} → ${data.to_hospital_name || `#${data.to_hospital_id}`}`;
+                if (evt.event_type === 'patient_status_changed') {
+                  const names = { active: 'Active', inactive: 'Deactivated', completed: 'Completed' };
+                  const reason = data.reason && data.reason !== 'not_specified' ? ` · reason: "${data.reason}"` : '';
+                  description = `${names[data.old_status] || data.old_status} → ${names[data.new_status] || data.new_status}${reason}`;
+                }
                 if (evt.event_type === 'patient_edited') {
                   description = data.fields_changed?.length ? `Fields updated: ${data.fields_changed.join(', ')}` : '';
                   if (data.new_dob) description += ` · Birth date ${fmt(data.old_dob)} → ${fmt(data.new_dob)}`;

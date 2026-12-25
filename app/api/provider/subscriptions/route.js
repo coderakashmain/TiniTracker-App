@@ -3,6 +3,7 @@ import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { Subscription, Hospital, ProviderAdmin } from '@/lib/db/models/index';
 import { parsePagination } from '@/lib/utils/validation';
+import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
 // GET /api/provider/subscriptions — list all subscriptions across all hospitals
 export async function GET(request) {
@@ -24,10 +25,8 @@ export async function GET(request) {
       where.hospital_id = hospitalId;
     }
 
-    const today = new Date().toISOString().slice(0, 10);
-    const d30 = new Date();
-    d30.setDate(d30.getDate() + 30);
-    const in30Days = d30.toISOString().slice(0, 10);
+    const today = todayDateOnly();
+    const in30Days = addDaysToDateOnly(today, 30);
 
     if (status === 'ACTIVE') {
       where.is_active = true;

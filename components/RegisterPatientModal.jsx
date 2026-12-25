@@ -22,6 +22,7 @@ import {
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { ageRange, childDobRange, eddRange, lmpRange } from '@/lib/utils/patientRules';
+import { addDaysToDateOnly } from '@/lib/utils/dates';
 
 
 const TYPE_LABEL = {
@@ -105,9 +106,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
     const gaDays = (parseInt(ga_weeks, 10) || 0) * 7 + (parseInt(ga_days, 10) || 0);
     const remaining = 280 - gaDays;
     if (remaining < 0) return '';
-    const edd = new Date(scan_date);
-    edd.setDate(edd.getDate() + remaining);
-    return edd.toISOString().split('T')[0];
+    return addDaysToDateOnly(scan_date, remaining);
   }
 
   const usEdd = calcUltrasoundEdd(form.us_scan_date, form.us_ga_weeks, form.us_ga_days);

@@ -3,6 +3,7 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { sequelize, Patient, PatientHistory, Hospital, TransferRequest } from '@/lib/db/models/index';
 import { canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
 import { createAppNotif } from '@/lib/services/appNotif.service';
+import { planLimitProblem } from '@/lib/utils/subscriptions';
 
 // PATCH /api/patients/transfers/[id]
 // Body: { action: 'approve', patient_id } | { action: 'decline' } | { action: 'cancel' }
@@ -47,6 +48,10 @@ export async function PATCH(request, { params }) {
 
     const status = { approve: 'approved', decline: 'declined', cancel: 'cancelled' }[action];
     const done = await sequelize.transaction(async (t) => {
+      if (patient?.status === 'active') {
+        await Hospital.findByPk(transfer.to_hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+        if (await planLimitProblem(transfer.to_hospital_id, 'patients', { transaction: t })) return 'full';
+      }
       // Only the first answer counts.
       const [changed] = await TransferRequest.update(
         { status, patient_id: patient?.id || null, decided_by: user.id, decided_at: new Date() },
@@ -79,6 +84,12 @@ export async function PATCH(request, { params }) {
       return true;
     });
 
+    if (done === 'full') {
+      return NextResponse.json({
+        error: 'The hospital that asked has no room for more patients on its plan. It has to upgrade first.',
+        code: 'plan_limit',
+      }, { status: 409 });
+    }
     if (!done) {
       return NextResponse.json({ error: 'This request was already answered' }, { status: 409 });
     }

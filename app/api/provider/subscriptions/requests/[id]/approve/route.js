@@ -4,6 +4,8 @@ import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { SubscriptionRequest, Subscription, Hospital, AppNotification, ProviderNotification, sequelize } from '@/lib/db/models/index';
 import { normalizePlanKey, normalizeBillingCycle } from '@/lib/utils/plans';
 import { handleApiError } from '@/lib/utils/validation';
+import { addDaysToDateOnly } from '@/lib/utils/dates';
+import { extendEndDate, todayStr } from '@/lib/utils/subscriptions';
 
 // POST /api/provider/subscriptions/requests/[id]/approve — approve and activate plan
 export async function POST(request, { params }) {
@@ -28,8 +30,6 @@ export async function POST(request, { params }) {
       return NextResponse.json({ error: 'This request was already rejected and cannot be approved' }, { status: 400 });
     }
 
-    const today = new Date();
-    const todayStr = today.toISOString().split('T')[0];
     const requestedPlan = normalizePlanKey(req.requested_plan);
     const billingCycle = normalizeBillingCycle(req.billing_cycle);
 
@@ -56,26 +56,19 @@ export async function POST(request, { params }) {
 
       if (activeSub) {
         // If current ends_at is in future, extend from that date; otherwise from today
-        const currentEnds = new Date(activeSub.ends_at);
-        const baseDate = currentEnds > today ? currentEnds : today;
-        const extendedEnd = new Date(baseDate);
-        extendedEnd.setDate(extendedEnd.getDate() + durationDays);
-
         activeSub.plan = requestedPlan;
         activeSub.billing_cycle = billingCycle;
-        activeSub.ends_at = extendedEnd.toISOString().split('T')[0];
+        activeSub.ends_at = extendEndDate(activeSub.ends_at, durationDays);
         activeSub.is_active = true;
         activeSub.notes = `Upgraded to ${requestedPlan} (${billingCycle}) by provider ${admin.email}. ${req.notes || ''}`.trim();
         await activeSub.save({ transaction: t });
       } else {
-        const newEnd = new Date(today);
-        newEnd.setDate(newEnd.getDate() + durationDays);
         activeSub = await Subscription.create({
           hospital_id:   req.hospital_id,
           plan:          requestedPlan,
           billing_cycle: billingCycle,
-          starts_at:     todayStr,
-          ends_at:       newEnd.toISOString().split('T')[0],
+          starts_at:     todayStr(),
+          ends_at:       addDaysToDateOnly(todayStr(), durationDays),
           is_active:     true,
           notes:         `Activated ${requestedPlan} (${billingCycle}) by provider ${admin.email}.`,
         }, { transaction: t });

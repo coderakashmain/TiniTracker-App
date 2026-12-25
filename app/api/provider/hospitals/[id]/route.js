@@ -21,6 +21,7 @@ import {
   TransferRequest,
 } from '@/lib/db/models/index';
 import { handleApiError, hospitalDetailsProblem } from '@/lib/utils/validation';
+import { todayStr } from '@/lib/utils/subscriptions';
 
 // GET /api/provider/hospitals/[id] — get full detail of a hospital
 export async function GET(request, { params }) {
@@ -60,7 +61,7 @@ export async function GET(request, { params }) {
 
     const patientCount = await Patient.count({ where: { hospital_id: id } });
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayStr();
     const activeSub = hospital.Subscriptions?.find(s => s.is_active && s.ends_at >= today) || null;
     const latestSub = hospital.Subscriptions?.[0] || null;
 

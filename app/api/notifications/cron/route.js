@@ -20,8 +20,8 @@ export async function POST(request) {
     createAppNotif({
       hospital_id: user.hospital_id,
       event_type:  'batch_run',
-      title:       'WhatsApp batch run completed',
-      body:        `Reminders: ${(result.reminder_7d || 0) + (result.reminder_1d || 0) + (result.reminder_today || 0)} sent. Missed flagged: ${result.missed || 0}. Triggered by ${user.name || 'staff'}.`,
+      title:       result.failed ? 'WhatsApp batch run finished with failures' : 'WhatsApp batch run completed',
+      body:        `Reminders: ${(result.reminder_7d || 0) + (result.reminder_1d || 0) + (result.reminder_today || 0)} sent.${result.failed ? ` ${result.failed} message${result.failed === 1 ? '' : 's'} failed.` : ''} Missed flagged: ${result.missed || 0}. Triggered by ${user.name || 'staff'}.`,
       actor_id:    user.id,
       actor_name:  user.name || null,
       meta:        result,

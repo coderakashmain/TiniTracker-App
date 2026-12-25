@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { Subscription, SubscriptionRequest, ProviderNotification, Hospital, Patient, Notification, User, sequelize } from '@/lib/db/models/index';
+import { Subscription, SubscriptionRequest, ProviderNotification, Hospital, Patient, Notification, sequelize } from '@/lib/db/models/index';
 import { isAdmin } from '@/lib/utils/rbac';
 import { Op } from 'sequelize';
 import { getPlatformSettings, getPlanPrices } from '@/lib/services/platformSettings.service';
-import { buildPlanCatalog, normalizeBillingCycle, BILLING_CYCLE_KEYS } from '@/lib/utils/plans';
+import { buildPlanCatalog, normalizeBillingCycle, normalizePlanKey, BILLING_CYCLE_KEYS, PLAN_LIMITS } from '@/lib/utils/plans';
+import { daysBetween, planUsage, todayStr } from '@/lib/utils/subscriptions';
 
 // GET /api/hospitals/subscription — get current subscription details & available plans
 export async function GET(request) {
@@ -12,7 +13,7 @@ export async function GET(request) {
   if (errorResponse) return errorResponse;
 
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayStr();
 
     // Find active subscription
     const activeSub = await Subscription.findOne({
@@ -26,12 +27,7 @@ export async function GET(request) {
     let daysRemaining = 0;
     let isExpired = false;
     if (activeSub && activeSub.ends_at) {
-      const todayDate = new Date();
-      todayDate.setHours(0, 0, 0, 0);
-      const endsDate = new Date(activeSub.ends_at);
-      endsDate.setHours(0, 0, 0, 0);
-      const diffTime = endsDate - todayDate;
-      daysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
+      daysRemaining = Math.max(0, daysBetween(today, activeSub.ends_at));
       isExpired = activeSub.ends_at < today;
     }
 
@@ -45,12 +41,12 @@ export async function GET(request) {
     });
 
     // Query live usage metrics
-    const [patientCount, reminderCount, staffCount] = await Promise.all([
-      Patient.count({ where: { hospital_id: user.hospital_id } }),
+    const [used, reminderCount] = await Promise.all([
+      planUsage(user.hospital_id),
       Notification.count({
+        where: { status: { [Op.in]: ['sent', 'delivered', 'read'] } },
         include: [{ model: Patient, required: true, where: { hospital_id: user.hospital_id } }],
       }),
-      User.count({ where: { hospital_id: user.hospital_id } }),
     ]);
 
     const settings = await getPlatformSettings();
@@ -69,9 +65,10 @@ export async function GET(request) {
         is_expired: isExpired,
       } : null,
       usage: {
-        patients: patientCount,
+        patients: used.patients,
         reminders_sent: reminderCount,
-        staff_count: staffCount,
+        staff_count: used.staff,
+        limits: PLAN_LIMITS[normalizePlanKey(activeSub?.plan || 'free_trial')] || {},
       },
       pending_request: pendingRequest,
       available_plans: availablePlans,

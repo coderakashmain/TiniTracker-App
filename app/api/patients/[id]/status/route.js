@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { Patient, PatientHistory } from '@/lib/db/models/index';
+import { sequelize, Hospital, Patient, PatientHistory } from '@/lib/db/models/index';
 import { canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
+import { planLimitProblem } from '@/lib/utils/subscriptions';
 
 const ALLOWED_STATUSES = new Set(['active', 'completed', 'inactive']);
 
@@ -48,20 +49,32 @@ export async function PATCH(request, { params }) {
       });
     }
 
-    await patient.update({ status });
+    const planProblem = await sequelize.transaction(async (t) => {
+      // Only active patients count towards the plan, so coming back needs a free place.
+      if (status === 'active') {
+        await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+        const problem = await planLimitProblem(user.hospital_id, 'patients', { transaction: t });
+        if (problem) return problem;
+      }
 
-    await PatientHistory.create({
-      patient_id:        patient.id,
-      hospital_id:       patient.hospital_id,
-      event_type:        'patient_status_changed',
-      event_data: {
-        old_status: previousStatus,
-        new_status: status,
-        reason,
-      },
-      performed_by:      user.id,
-      performed_by_role: user.role,
+      await patient.update({ status }, { transaction: t });
+      await PatientHistory.create({
+        patient_id:        patient.id,
+        hospital_id:       patient.hospital_id,
+        event_type:        'patient_status_changed',
+        event_data: {
+          old_status: previousStatus,
+          new_status: status,
+          reason,
+        },
+        performed_by:      user.id,
+        performed_by_role: user.role,
+      }, { transaction: t });
+      return null;
     });
+    if (planProblem) {
+      return NextResponse.json({ error: planProblem, code: 'plan_limit' }, { status: 409 });
+    }
 
     return NextResponse.json({
       message: `Patient status updated to ${status}`,

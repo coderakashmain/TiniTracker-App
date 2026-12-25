@@ -7,7 +7,8 @@ import { doctorTypeFilter, doctorStageType, canAccessPatient, hasPermission } fr
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { normalizeWhatsappNumber } from '@/lib/utils/phone';
 import { parsePagination } from '@/lib/utils/validation';
-import { addDaysToDateOnly } from '@/lib/utils/dates';
+import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
+import { planLimitProblem } from '@/lib/utils/subscriptions';
 import {
   ageProblem, childDobRange, cleanText, dateProblem, eddRange, firstProblem, genderProblem, lmpRange,
   nameProblem, textProblem,
@@ -32,37 +33,53 @@ export async function GET(request) {
 
     const hospitalId = user.hospital_id;
 
-    const where = { hospital_id: hospitalId };
-    if (status) where.status = status;
-
     // Role-based type filtering. patients.view_all_types lifts the doctor
     // department restriction entirely.
     const seeAllTypes = await hasPermission(user, 'patients.view_all_types');
     const doctorTypes = seeAllTypes ? null : doctorTypeFilter(user);
     const stageType   = seeAllTypes ? null : doctorStageType(user);
 
-    if (doctorTypes) {
-      const allowedByRole = doctorTypes;
-      if (type === 'pregnant') {
-        const intersect = allowedByRole.filter(t => t === 'pregnant' || t === 'both');
-        where.patient_type = intersect.length ? (intersect.length === 1 ? intersect[0] : { [Op.in]: intersect }) : { [Op.in]: [] };
-      } else if (type === 'immunization') {
-        const intersect = allowedByRole.filter(t => t === 'immunization' || t === 'both');
-        where.patient_type = intersect.length ? { [Op.in]: intersect } : { [Op.in]: [] };
-      } else {
-        where.patient_type = { [Op.in]: allowedByRole };
-      }
-    } else {
-      if (type === 'pregnant')          where.patient_type = 'pregnant';
-      else if (type === 'immunization') where.patient_type = { [Op.in]: ['immunization', 'both'] };
+    // Everything except the type tab, so the tab numbers match what each tab shows.
+    const conditions = [];
+
+    // A pregnancy doctor's work is done once the baby is born, so delivered
+    // mothers are listed as completed and must be filtered as completed too.
+    const deliveredIsDone = user.role === 'doctor_pregnancy';
+    if (status && deliveredIsDone) {
+      conditions.push(status === 'completed'
+        ? { [Op.or]: [{ status }, { patient_type: 'both' }] }
+        : { status, patient_type: { [Op.ne]: 'both' } });
+    } else if (status) {
+      conditions.push({ status });
     }
 
-    if (search) {
-      where[Op.or] = [
-        { name:            { [Op.like]: `%${search}%` } },
-        { whatsapp_number: { [Op.like]: `%${search}%` } },
-      ];
+    const text = (search || '').trim();
+    const searchedId = /^#?\d{1,9}$/.test(text) ? Number(text.replace('#', '')) : null;
+    if (text) {
+      // Numbers are often typed with spaces, the way they are shown on screen.
+      const phone = /^[+\d\s-]+$/.test(text) ? text.replace(/[\s-]/g, '') : text;
+      conditions.push({
+        [Op.or]: [
+          { name:            { [Op.like]: `%${text}%` } },
+          { whatsapp_number: { [Op.like]: `%${phone}%` } },
+          ...(searchedId ? [{ id: searchedId }] : []),
+        ],
+      });
     }
+
+    const typesFor = (tab) => {
+      const wanted = {
+        pregnant:     doctorTypes ? ['pregnant', 'both'] : ['pregnant'],
+        immunization: ['immunization', 'both'],
+      }[tab] || ['pregnant', 'immunization', 'both'];
+      return doctorTypes ? wanted.filter((t) => doctorTypes.includes(t)) : wanted;
+    };
+    const whereFor = (tab) => ({
+      hospital_id: hospitalId,
+      patient_type: { [Op.in]: typesFor(tab) },
+      [Op.and]: conditions,
+    });
+    const where = whereFor(type);
 
     const ORDER_MAP = {
       next_stage: [literal('next_stage_date IS NULL ASC'), literal('next_stage_date ASC')],
@@ -70,17 +87,21 @@ export async function GET(request) {
       registered: [[literal('`Patient`.`createdAt`'), 'DESC']],
       status:     [[literal('`Patient`.`status`'), 'ASC']],
     };
-    const order = ORDER_MAP[sort] || ORDER_MAP.next_stage;
+    // The patient with exactly the searched ID comes first.
+    const order = [
+      ...(searchedId ? [literal(`\`Patient\`.\`id\` = ${searchedId} DESC`)] : []),
+      ...(ORDER_MAP[sort] || ORDER_MAP.next_stage),
+    ];
 
     const stageTypeCond = stageType ? `AND st.type = '${stageType}'` : '';
 
+    // An overdue visit stays the next one until it is done, skipped or moved.
     const nextStageDateSub = literal(`(
       SELECT MIN(ps.scheduled_date)
       FROM patient_stages ps
       JOIN stage_templates st ON ps.stage_template_id = st.id
       WHERE ps.patient_id = \`Patient\`.\`id\`
         AND ps.status IN ('pending','notified')
-        AND ps.scheduled_date >= CURDATE()
         ${stageTypeCond}
     )`);
 
@@ -90,10 +111,19 @@ export async function GET(request) {
       JOIN stage_templates st ON ps.stage_template_id = st.id
       WHERE ps.patient_id = \`Patient\`.\`id\`
         AND ps.status IN ('pending','notified')
-        AND ps.scheduled_date >= CURDATE()
         ${stageTypeCond}
       ORDER BY ps.scheduled_date ASC
       LIMIT 1
+    )`);
+
+    // Same rule as the patient page: missed, or still open after its date.
+    const overdueSub = literal(`(
+      SELECT COUNT(*)
+      FROM patient_stages ps
+      JOIN stage_templates st ON ps.stage_template_id = st.id
+      WHERE ps.patient_id = \`Patient\`.\`id\`
+        AND (ps.status = 'missed' OR (ps.status IN ('pending','notified') AND ps.scheduled_date < '${todayDateOnly()}'))
+        ${stageTypeCond}
     )`);
 
     const currentStageSub = literal(`(
@@ -114,6 +144,7 @@ export async function GET(request) {
           [nextStageDateSub, 'next_stage_date'],
           [nextStageNameSub, 'next_stage_name'],
           [currentStageSub,  'current_stage_name'],
+          [overdueSub,       'overdue_count'],
         ],
       },
       order,
@@ -131,23 +162,16 @@ export async function GET(request) {
           status: 'completed',
           next_stage_date: null,
           next_stage_name: null,
+          overdue_count: 0,
           current_stage_name: p.current_stage_name || 'Delivery',
         };
       }
       return p;
     });
 
-    const baseWhere = { hospital_id: hospitalId };
-    const [pregnantCount, immunizationCount] = await Promise.all([
-      user.role === 'doctor_pregnancy'
-        ? Patient.count({ where: { ...baseWhere, patient_type: { [Op.in]: ['pregnant', 'both'] } } })
-        : doctorTypes && !doctorTypes.includes('pregnant')
-          ? Promise.resolve(0)
-          : Patient.count({ where: { ...baseWhere, patient_type: 'pregnant' } }),
-      doctorTypes && !doctorTypes.some(t => t === 'immunization' || t === 'both')
-        ? Promise.resolve(0)
-        : Patient.count({ where: { ...baseWhere, patient_type: { [Op.in]: ['immunization', 'both'] } } }),
-    ]);
+    const [allCount, pregnantCount, immunizationCount] = await Promise.all(
+      ['all', 'pregnant', 'immunization'].map((tab) => Patient.count({ where: whereFor(tab) }))
+    );
 
     return NextResponse.json({
       total:    count,
@@ -156,7 +180,7 @@ export async function GET(request) {
       pages:    Math.ceil(count / limit),
       patients: formattedRows,
       counts: {
-        all:          pregnantCount + immunizationCount,
+        all:          allCount,
         pregnant:     pregnantCount,
         immunization: immunizationCount,
       },
@@ -228,6 +252,9 @@ export async function POST(request) {
     const seeAllTypes = await hasPermission(user, 'patients.view_all_types');
     const { patient, conflict } = await sequelize.transaction(async (t) => {
       await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
+
+      const planProblem = await planLimitProblem(user.hospital_id, 'patients', { transaction: t });
+      if (planProblem) return { conflict: { error: planProblem, code: 'plan_limit' } };
 
       if (allow_same_number !== true) {
         const sameNumber = await Patient.findAll({

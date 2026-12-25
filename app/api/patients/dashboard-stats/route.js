@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
-import { addDays, startOfWeek, format } from 'date-fns';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate } from '@/lib/db/models/index';
 import { doctorTypeFilter, doctorStageType, hasPermission } from '@/lib/utils/rbac';
+import { addDaysToDateOnly, dayEnd, dayStart, todayDateOnly } from '@/lib/utils/dates';
+
+const weekday = (date, style) => new Date(`${date}T00:00:00Z`)
+  .toLocaleDateString('en-US', { weekday: style, timeZone: 'UTC' });
 
 // GET /api/patients/dashboard-stats
 export async function GET(request) {
@@ -16,21 +19,19 @@ export async function GET(request) {
 
   try {
     const hospitalId = user.hospital_id;
-    const today      = new Date();
-    const todayStr   = format(today, 'yyyy-MM-dd');
-    const in7Days    = addDays(today, 7);
-    const in7DaysStr = format(in7Days, 'yyyy-MM-dd');
+    const todayStr   = todayDateOnly();
+    // "Next 7 days" is today and the six days after it, like the forecast chart.
+    const forecastEndStr = addDaysToDateOnly(todayStr, 6);
 
     // Current week — Monday through Sunday
-    const weekStart    = startOfWeek(today, { weekStartsOn: 1 });
-    const weekEndExcl  = addDays(weekStart, 7);
-    const weekStartStr = format(weekStart, 'yyyy-MM-dd');
-    const weekEndStr   = format(addDays(weekStart, 6), 'yyyy-MM-dd');
+    const daysSinceMonday = (new Date(`${todayStr}T00:00:00Z`).getUTCDay() + 6) % 7;
+    const weekStartStr = addDaysToDateOnly(todayStr, -daysSinceMonday);
+    const weekEndStr   = addDaysToDateOnly(weekStartStr, 6);
 
-    // Patient-level filter
+    // Patient-level filter. Deactivated patients are out of every number here.
     const seeAllTypes  = await hasPermission(user, 'patients.view_all_types');
     const doctorTypes  = seeAllTypes ? null : doctorTypeFilter(user);
-    const patientWhere = { hospital_id: hospitalId };
+    const patientWhere = { hospital_id: hospitalId, status: 'active' };
     if (doctorTypes) patientWhere.patient_type = { [Op.in]: doctorTypes };
 
     // Stage-level filter — ensures stage counts respect the doctor's phase
@@ -48,14 +49,14 @@ export async function GET(request) {
 
     const activePatientWhere = user.role === 'doctor_pregnancy'
       ? { hospital_id: hospitalId, patient_type: 'pregnant', status: 'active' }
-      : { ...patientWhere, status: 'active' };
+      : patientWhere;
 
     const [active, upcoming, missed, activeMothers, activeChildren, newThisWeek, clinicTotal, clinicAttended] = await Promise.all([
       Patient.count({ where: activePatientWhere }),
       PatientStage.count({
         where: {
           status:         { [Op.in]: ['pending', 'notified'] },
-          scheduled_date: { [Op.between]: [today, in7Days] }
+          scheduled_date: { [Op.between]: [todayStr, forecastEndStr] }
         },
         include: [
           { model: Patient, required: true, where: patientWhere },
@@ -63,7 +64,13 @@ export async function GET(request) {
         ]
       }),
       PatientStage.count({
-        where: { status: 'missed' },
+        // Same rule as the patient list: missed, or still open after its date.
+        where: {
+          [Op.or]: [
+            { status: 'missed' },
+            { status: { [Op.in]: ['pending', 'notified'] }, scheduled_date: { [Op.lt]: todayStr } },
+          ],
+        },
         include: [
           { model: Patient, required: true, where: patientWhere },
           ...tplInclude,
@@ -86,7 +93,7 @@ export async function GET(request) {
       Patient.count({
         where: {
           ...patientWhere,
-          createdAt: { [Op.between]: [weekStart, weekEndExcl] },
+          createdAt: { [Op.between]: [dayStart(weekStartStr), dayEnd(weekEndStr)] },
         }
       }),
       PatientStage.count({
@@ -150,7 +157,6 @@ export async function GET(request) {
       });
 
     // Forecast: milestones and doses due across the next 7 days
-    const forecastEndStr = format(addDays(today, 6), 'yyyy-MM-dd');
     const dueStages = await PatientStage.findAll({
       where: {
         status:         { [Op.in]: ['pending', 'notified'] },
@@ -170,12 +176,11 @@ export async function GET(request) {
     });
 
     const forecast = Array.from({ length: 7 }).map((_, i) => {
-      const day = addDays(today, i);
-      const key = format(day, 'yyyy-MM-dd');
+      const key = addDaysToDateOnly(todayStr, i);
       return {
         date:    key,
-        label:   format(day, 'EEE'),
-        full:    format(day, 'EEEE'),
+        label:   weekday(key, 'short'),
+        full:    weekday(key, 'long'),
         count:   dueByDay[key] || 0,
         isToday: key === todayStr,
       };

@@ -7,6 +7,7 @@ import { getDefaultTrialDays } from '@/lib/services/platformSettings.service';
 import { normalizePlanKey, normalizeBillingCycle, CYCLE_DAYS, PLAN_KEYS } from '@/lib/utils/plans';
 import { emailProblem, handleApiError, hospitalDetailsProblem } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
+import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
 // GET /api/provider/hospitals — list all hospitals with active subscription status and metrics
 export async function GET(request) {
@@ -52,7 +53,7 @@ export async function GET(request) {
     const patientCountMap = {};
     patientCounts.forEach(p => { patientCountMap[p.hospital_id] = Number(p.cnt); });
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayDateOnly();
     const rows = hospitals.map(h => {
       const sub = h.Subscriptions?.[0] || null;
       const adminUser = h.Users?.[0] || null;
@@ -149,10 +150,8 @@ export async function POST(request) {
       }, { transaction: t });
 
       // Create initial subscription (free trial by default)
-      const starts_at = new Date().toISOString().split('T')[0];
-      const ends = new Date();
-      ends.setDate(ends.getDate() + trialDays);
-      const ends_at = ends.toISOString().split('T')[0];
+      const starts_at = todayDateOnly();
+      const ends_at = addDaysToDateOnly(starts_at, trialDays);
 
       subscription = await Subscription.create({
         hospital_id:   hospital.id,

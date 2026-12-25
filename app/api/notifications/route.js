@@ -4,6 +4,9 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { Notification, Patient, PatientStage, StageTemplate } from '@/lib/db/models/index';
 import { doctorTypeFilter, doctorStageType, hasPermission } from '@/lib/utils/rbac';
 import { parsePagination } from '@/lib/utils/validation';
+import { addDaysToDateOnly, dayStart, todayDateOnly } from '@/lib/utils/dates';
+
+const EXPORT_MAX_ROWS = 10000;
 
 // GET /api/notifications
 export async function GET(request) {
@@ -19,7 +22,8 @@ export async function GET(request) {
     const status = searchParams.get('status');
     const type   = searchParams.get('type');
     const search = searchParams.get('search');
-    const { page, limit, offset } = parsePagination(searchParams, 10, 100);
+    // The CSV export reads everything in one go; the screen reads small pages.
+    const { page, limit, offset } = parsePagination(searchParams, 10, searchParams.get('export') === '1' ? EXPORT_MAX_ROWS : 100);
 
     const baseWhere = {};
     if (type) baseWhere.type = type;
@@ -76,12 +80,8 @@ export async function GET(request) {
 
     const patientScope = () => ({ model: Patient, attributes: [], where: patientWhere, required: true });
 
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - 6);
-    cutoff.setHours(0, 0, 0, 0);
-    const last7d = { [Op.gte]: cutoff };
-
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = todayDateOnly();
+    const last7d = { [Op.gte]: dayStart(addDaysToDateOnly(todayStr, -6)) };
 
     const [
       { count, rows },
@@ -90,11 +90,7 @@ export async function GET(request) {
       failedCount,
       scheduledToday,
       sent7d,
-      delivered7d,
       failed7d,
-      awaiting,
-      sentOpen,
-      queuedOpen,
       patientGroups,
     ] = await Promise.all([
       Notification.findAndCountAll({
@@ -129,7 +125,7 @@ export async function GET(request) {
       PatientStage.count({
         where: { scheduled_date: todayStr, status: { [Op.in]: ['pending', 'notified'] } },
         include: [
-          { model: Patient, attributes: [], where: patientWhere, required: true },
+          { model: Patient, attributes: [], where: { ...patientWhere, status: 'active' }, required: true },
           ...(doctorStage ? [{ model: StageTemplate, as: 'template', attributes: [], where: { type: doctorStage }, required: true }] : []),
         ],
       }),
@@ -137,17 +133,10 @@ export async function GET(request) {
         where: { ...baseWhere, createdAt: last7d, status: { [Op.in]: ['sent', 'delivered', 'read'] } },
         include: [patientScope()],
       }),
-      Notification.count({
-        where: { ...baseWhere, createdAt: last7d, status: { [Op.in]: ['delivered', 'read'] } },
-        include: [patientScope()],
-      }),
       Notification.count({ where: { ...baseWhere, createdAt: last7d, status: 'failed' }, include: [patientScope()] }),
-      Notification.count({ where: { ...baseWhere, status: { [Op.in]: ['pending', 'sent'] } }, include: [patientScope()] }),
-      Notification.count({ where: { ...baseWhere, status: 'sent' }, include: [patientScope()] }),
-      Notification.count({ where: { ...baseWhere, status: 'pending' }, include: [patientScope()] }),
       Notification.findAll({
         attributes: ['patient_id'],
-        where: { ...baseWhere, createdAt: last7d, status: { [Op.in]: ['sent', 'delivered', 'failed', 'read'] } },
+        where: { ...baseWhere, createdAt: last7d, status: { [Op.in]: ['sent', 'delivered', 'read'] } },
         include: [patientScope()],
         group: ['Notification.patient_id'],
         raw: true,
@@ -178,11 +167,7 @@ export async function GET(request) {
         scheduledToday,
         failedCount,
         sent7d,
-        delivered7d,
         failed7d,
-        awaiting,
-        sentOpen,
-        queuedOpen,
         patientCount7d: patientGroups.length,
         totalAll: statusCounts.all,
       },

@@ -3,6 +3,7 @@ import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate, Notification, User, PatientHistory } from '@/lib/db/models/index';
 import { doctorTypeFilter, hasPermission } from '@/lib/utils/rbac';
+import { dayEnd, dayStart } from '@/lib/utils/dates';
 
 const MAX_SOURCE_ROWS = 1000;
 const CAP_NOTE = `Combined activity is limited to ${MAX_SOURCE_ROWS} rows per source before in-memory pagination.`;
@@ -17,6 +18,29 @@ const NOTIFICATION_STATUS_LABELS = {
 
 function notificationStatusLabel(status) {
   return NOTIFICATION_STATUS_LABELS[status] || status;
+}
+
+// Changes to the patient's own record, as saved in PatientHistory.
+const PATIENT_EVENTS = ['edd_updated', 'patient_edited', 'hospital_transferred', 'patient_status_changed'];
+
+function describePatientEvent(h) {
+  const d = h.event_data || {};
+  if (h.event_type === 'edd_updated') {
+    return `EDD updated from ${d.old_edd || '—'} to ${d.new_edd || '—'}${d.source ? ` (${d.source})` : ''}${d.reason ? ` — "${d.reason}"` : ''}`;
+  }
+  if (h.event_type === 'patient_edited') {
+    const fields = Array.isArray(d.fields_changed) ? d.fields_changed.join(', ') : 'details';
+    return `Patient details updated: ${fields}${d.reason ? ` — "${d.reason}"` : ''}`;
+  }
+  if (h.event_type === 'hospital_transferred') {
+    return `Patient transferred from ${d.from_hospital_name || `hospital #${d.from_hospital_id}`} to ${d.to_hospital_name || `#${d.to_hospital_id}`}`;
+  }
+  if (h.event_type === 'patient_status_changed') {
+    const did = { active: 'Patient activated again', inactive: 'Patient deactivated', completed: 'Patient marked as completed' };
+    const reason = d.reason && d.reason !== 'not_specified' ? ` — "${d.reason}"` : '';
+    return `${did[d.new_status] || `Patient status changed to ${d.new_status}`}${reason}`;
+  }
+  return h.event_type;
 }
 
 // GET /api/activity  — all authenticated users (data scoped by role & permissions)
@@ -43,9 +67,9 @@ export async function GET(request) {
 
     const mkDateWhere = (col) => {
       const w = {};
-      if (from) w[Op.gte] = new Date(from + 'T00:00:00.000Z');
-      if (to)   w[Op.lte] = new Date(to   + 'T23:59:59.999Z');
-      return Object.keys(w).length ? { [col]: w } : {};
+      if (from) w[Op.gte] = dayStart(from);
+      if (to)   w[Op.lte] = dayEnd(to);
+      return from || to ? { [col]: w } : {}; // Op.gte is a symbol, so Object.keys(w) is always empty
     };
 
     async function fetchUserNames(ids) {
@@ -124,6 +148,22 @@ export async function GET(request) {
           time:        h.createdAt,
         };
       });
+      return NextResponse.json({ total: count, page, limit, pages: Math.ceil(count / limit), logs });
+    }
+
+    if (type === 'patient') {
+      const { count, rows } = await PatientHistory.findAndCountAll({
+        where: { event_type: { [Op.in]: PATIENT_EVENTS }, ...mkDateWhere('createdAt') },
+        include: [patientInclude()], order: [['createdAt', 'DESC']], limit, offset,
+      });
+      const userMap = await fetchUserNames(rows.map(r => r.performed_by));
+      const logs = rows.map(h => ({
+        id: `ph-${h.id}`, type: 'patient', subtype: h.event_type,
+        description: describePatientEvent(h),
+        patient: h.Patient?.name || '—', patientId: h.Patient?.id,
+        performedBy: formatUser(h.performed_by, userMap) || 'System',
+        time: h.createdAt,
+      }));
       return NextResponse.json({ total: count, page, limit, pages: Math.ceil(count / limit), logs });
     }
 
@@ -243,7 +283,7 @@ export async function GET(request) {
       }),
       PatientHistory.findAll({
         where: {
-          event_type: { [Op.in]: ['edd_updated', 'patient_edited', 'hospital_transferred'] },
+          event_type: { [Op.in]: PATIENT_EVENTS },
           ...dateWhere,
         },
         include: [patientInclude()],
@@ -259,21 +299,6 @@ export async function GET(request) {
       ...patientEvents.map(e => e.performed_by),
     ].filter(Boolean))];
     const userMap = await fetchUserNames([...stageUserIds, ...regUserIds, ...eventUserIds]);
-
-    const describePatientEvent = (h) => {
-      const d = h.event_data || {};
-      if (h.event_type === 'edd_updated') {
-        return `EDD updated from ${d.old_edd || '—'} to ${d.new_edd || '—'}${d.source ? ` (${d.source})` : ''}${d.reason ? ` — "${d.reason}"` : ''}`;
-      }
-      if (h.event_type === 'patient_edited') {
-        const fields = Array.isArray(d.fields_changed) ? d.fields_changed.join(', ') : 'details';
-        return `Patient details updated: ${fields}${d.reason ? ` — "${d.reason}"` : ''}`;
-      }
-      if (h.event_type === 'hospital_transferred') {
-        return `Patient transferred from ${d.from_hospital_name || `hospital #${d.from_hospital_id}`} to ${d.to_hospital_name || `#${d.to_hospital_id}`}`;
-      }
-      return h.event_type;
-    };
 
     const logs = [
       ...regs.map(p => ({

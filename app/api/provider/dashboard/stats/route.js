@@ -4,6 +4,7 @@ import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { isRupeePayment } from '@/lib/utils/payments';
 import { Hospital, User, Patient, Subscription, Payment, ProviderAdmin } from '@/lib/db/models/index';
 import { normalizePlanKey } from '@/lib/utils/plans';
+import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
 // GET /api/provider/dashboard/stats
 export async function GET(request) {
@@ -11,10 +12,8 @@ export async function GET(request) {
   if (errorResponse) return errorResponse;
 
   try {
-    const today = new Date().toISOString().split('T')[0];
-    const d30 = new Date();
-    d30.setDate(d30.getDate() + 30);
-    const in30Days = d30.toISOString().split('T')[0];
+    const today = todayDateOnly();
+    const in30Days = addDaysToDateOnly(today, 30);
 
     // 1. All hospitals with latest active subscription
     const hospitals = await Hospital.findAll({

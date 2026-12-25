@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import TransferRequests from '@/components/TransferRequests';
 import api from '@/lib/api';
+import { todayDateOnly } from '@/lib/utils/dates';
 import EditPatientDrawer from '@/components/EditPatientDrawer';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
 import { useUiStore } from '@/store/uiStore';
@@ -208,8 +209,11 @@ function getNextStageDetails(patient) {
     label = patient.patient_type === 'pregnant' ? 'Next Checkup' : 'Next Vaccination';
   }
 
-  return { date: dateStr, label };
+  const overdue = patient.status === 'active' && patient.next_stage_date < todayDateOnly();
+  return { date: dateStr, label, overdue };
 }
+
+const OVERDUE_STYLE = { color: '#dc2626' };
 
 const SORT_OPTIONS = [
   { value: 'registered', label: 'Sort by: Latest' },
@@ -499,6 +503,10 @@ export default function Patients() {
                   const currentStage = getStageDetails(p, isDrPreg);
                   const nextStage = getNextStageDetails(p);
                   const isBothForPreg = isDrPreg && p.patient_type === 'both';
+                  // Missed or overdue visits besides the one shown as next.
+                  const moreOverdue = p.status === 'active'
+                    ? Math.max(0, (Number(p.overdue_count) || 0) - (nextStage?.overdue ? 1 : 0))
+                    : 0;
 
                   return (
                     <tr key={p.id}>
@@ -579,12 +587,21 @@ export default function Patients() {
                               <Calendar size={15} />
                             </div>
                             <div>
-                              <div className="patient-date-main">{nextStage.date}</div>
+                              <div className="patient-date-main" style={nextStage.overdue ? OVERDUE_STYLE : undefined}>
+                                {nextStage.date}{nextStage.overdue ? ' · Overdue' : ''}
+                              </div>
                               <div className="patient-stage-sub">{nextStage.label}</div>
+                              {moreOverdue > 0 && (
+                                <div className="patient-stage-sub" style={OVERDUE_STYLE}>
+                                  {nextStage.overdue ? `${moreOverdue} more missed` : `${moreOverdue} missed`}
+                                </div>
+                              )}
                             </div>
                           </div>
                         ) : isBothForPreg ? (
                           <span style={{ color: '#059669', fontSize: '0.75rem', fontWeight: 600 }}>All Visits Done</span>
+                        ) : moreOverdue > 0 ? (
+                          <span className="patient-stage-sub" style={OVERDUE_STYLE}>{moreOverdue} missed</span>
                         ) : (
                           <span style={{ color: '#94a3b8' }}>—</span>
                         )}

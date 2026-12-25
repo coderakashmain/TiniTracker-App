@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Payment, Subscription } from '@/lib/db/models/index';
 import { isAdmin } from '@/lib/utils/rbac';
+import { todayStr } from '@/lib/utils/subscriptions';
 
 // GET /api/hospitals/billing — hospital admin sees their own subscription + payment history (read-only)
 export async function GET(request) {
@@ -23,7 +24,7 @@ export async function GET(request) {
       order:   [['payment_date', 'DESC']],
     });
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayStr();
     const activeSub = subscriptions.find(s => s.is_active && s.ends_at >= today) || null;
 
     return NextResponse.json({

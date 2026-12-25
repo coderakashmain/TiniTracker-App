@@ -3,7 +3,7 @@ import { withAuth } from '@/lib/middleware/withAuth';
 import { Subscription } from '@/lib/db/models/index';
 import { toPublicHospital } from '@/lib/utils/hospital';
 import { getUserPermissions } from '@/lib/utils/rbac';
-import { hasLivePlan } from '@/lib/utils/subscriptions';
+import { daysBetween, hasLivePlan, todayStr } from '@/lib/utils/subscriptions';
 
 export async function GET(request) {
   const { user, errorResponse } = await withAuth(request);
@@ -22,12 +22,7 @@ export async function GET(request) {
         order: [['ends_at', 'DESC']],
       });
       if (activeSub) {
-        const todayDate = new Date();
-        todayDate.setHours(0, 0, 0, 0);
-        const endsDate = new Date(activeSub.ends_at);
-        endsDate.setHours(0, 0, 0, 0);
-        const diffTime = endsDate - todayDate;
-        const daysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
+        const daysRemaining = Math.max(0, daysBetween(todayStr(), activeSub.ends_at));
 
         subscription = {
           id: activeSub.id,

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
+import { dayEnd, dayStart } from '@/lib/utils/dates';
 import { isRupeePayment } from '@/lib/utils/payments';
 import {
   Hospital,
@@ -38,9 +39,9 @@ export async function GET(request) {
 
     const dateFilter = (col) => {
       const w = {};
-      if (fromDate) w[Op.gte] = new Date(fromDate + 'T00:00:00.000Z');
-      if (toDate) w[Op.lte] = new Date(toDate + 'T23:59:59.999Z');
-      return Object.keys(w).length ? { [col]: w } : {};
+      if (fromDate) w[Op.gte] = dayStart(fromDate);
+      if (toDate) w[Op.lte] = dayEnd(toDate);
+      return fromDate || toDate ? { [col]: w } : {};
     };
 
     // Provider-admin actors (subscriptions / payments are provider actions).

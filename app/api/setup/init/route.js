@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Hospital, User, Subscription, sequelize } from '@/lib/db/models/index';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
+import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -69,17 +70,14 @@ export async function POST(request) {
       }, { transaction: t });
 
       // Create active 1-year subscription for initial setup
-      const today = new Date();
-      const nextYear = new Date(today);
-      nextYear.setFullYear(nextYear.getFullYear() + 1);
-      const toDateStr = (d) => d.toISOString().split('T')[0];
+      const today = todayDateOnly();
 
       await Subscription.create({
         hospital_id: createdHospital.id,
         plan:        'enterprise',
         billing_cycle: 'yearly',
-        starts_at:   toDateStr(today),
-        ends_at:     toDateStr(nextYear),
+        starts_at:   today,
+        ends_at:     addDaysToDateOnly(today, 365),
         is_active:   true,
         notes:       'Initial hospital setup subscription',
         created_by:  null,

@@ -10,8 +10,8 @@ import {
   ChevronLeft,
   ChevronRight,
   AlertTriangle,
-  Clock,
-  CheckCheck,
+  CalendarDays,
+  Users,
   Eye,
   X,
   ClipboardList,
@@ -21,10 +21,11 @@ import {
   RotateCw,
 } from 'lucide-react';
 import api from '@/lib/api';
+import { todayDateOnly } from '@/lib/utils/dates';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
 
 const LIMIT = 25;
-const EXPORT_LIMIT = 1000;
+const EXPORT_LIMIT = 10000;
 
 const TYPE_META = {
   reminder_7d: '7-day reminder',
@@ -51,10 +52,11 @@ const STATUS_META = {
 
 const STATUS_FILTERS = [
   { value: 'all', label: 'All' },
-  { value: 'delivered', label: 'Delivered' },
   { value: 'sent', label: 'Sent' },
   { value: 'failed', label: 'Failed' },
-  { value: 'pending', label: 'Queued' },
+  // The gateway sends no receipts, so these only show when such records exist.
+  { value: 'delivered', label: 'Delivered', onlyWhenUsed: true },
+  { value: 'pending', label: 'Queued', onlyWhenUsed: true },
 ];
 
 function WhatsAppIcon({ size = 15 }) {
@@ -153,6 +155,14 @@ function linkedStage(notif) {
   })}`;
 }
 
+/** A moment as '25/12/2026 09:05' in India, a form spreadsheets read as a date. */
+function csvTime(value) {
+  if (!value) return '';
+  return new Date(value).toLocaleString('en-GB', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).replace(',', '');
+}
+
 function SentCell({ notif }) {
   if (notif.status === 'pending') {
     const queued = formatWhen(notif.createdAt);
@@ -166,8 +176,7 @@ function SentCell({ notif }) {
 
   const when = formatWhen(notif.sent_at || notif.createdAt);
   let note = '';
-  if (notif.status === 'failed') note = ' · not delivered';
-  else if (notif.status === 'sent') note = ' · awaiting receipt';
+  if (notif.status === 'failed') note = ' · not sent';
   else if (notif.status === 'delivered') note = ' · received';
   else if (notif.status === 'read') note = ' · read';
 
@@ -237,12 +246,6 @@ function DetailsDialog({ notif, onClose, onResend, onCopyMessage, resending, can
     ? `Queued ${queued.main}, ${queued.time}`
     : `${statusMeta.label} ${(delivered || sent || queued).main}, ${(delivered || sent || queued).time}`;
 
-  const deliveredText = delivered
-    ? `${delivered.main}, ${delivered.time}`
-    : notif.status === 'failed'
-      ? 'Not delivered'
-      : 'Awaiting receipt';
-
   const timeline = [];
   timeline.push({ kind: 'done', label: 'Queued', note: `${queued.main}, ${queued.time}` });
 
@@ -251,6 +254,12 @@ function DetailsDialog({ notif, onClose, onResend, onCopyMessage, resending, can
       kind: 'pending',
       label: 'Awaiting send',
       note: 'The WhatsApp gateway has not processed this reminder yet.',
+    });
+  } else if (notif.status === 'failed') {
+    timeline.push({
+      kind: 'fail',
+      label: 'Sending failed',
+      note: 'WhatsApp did not accept this message, so the patient did not get it.',
     });
   } else {
     timeline.push({
@@ -266,14 +275,6 @@ function DetailsDialog({ notif, onClose, onResend, onCopyMessage, resending, can
         note: delivered
           ? `${delivered.main}, ${delivered.time} · receipt confirmed`
           : 'Delivery receipt confirmed by the WhatsApp gateway.',
-      });
-    } else if (notif.status === 'failed') {
-      timeline.push({
-        kind: 'fail',
-        label: 'Delivery failed',
-        note: notif.provider_message_id
-          ? `Provider reference: ${notif.provider_message_id}`
-          : 'The WhatsApp gateway could not deliver this reminder.',
       });
     }
   }
@@ -326,10 +327,12 @@ function DetailsDialog({ notif, onClose, onResend, onCopyMessage, resending, can
             <span className="k">Linked stage</span>
             <span className="v sub">{linkedStage(notif)}</span>
           </div>
-          <div className="sched-kv">
-            <span className="k">Delivered</span>
-            <span className="v num">{deliveredText}</span>
-          </div>
+          {delivered ? (
+            <div className="sched-kv">
+              <span className="k">Delivered</span>
+              <span className="v num">{delivered.main}, {delivered.time}</span>
+            </div>
+          ) : null}
         </div>
 
         <div className="sched-detail-block">
@@ -352,7 +355,7 @@ function DetailsDialog({ notif, onClose, onResend, onCopyMessage, resending, can
 
         <div className="sched-message">
           <div className="sched-message-head">
-            <span className="who">Message sent to {patientName}</span>
+            <span className="who">{notif.status === 'failed' ? 'Message not sent to' : 'Message to'} {patientName}</span>
             <span className="sched-chan">WhatsApp</span>
           </div>
           <div className="sched-message-body">{message}</div>
@@ -408,12 +411,9 @@ export default function NotificationsPage() {
   });
   const [stats, setStats] = useState({
     sent7d: 0,
-    delivered7d: 0,
     failed7d: 0,
-    awaiting: 0,
-    sentOpen: 0,
-    queuedOpen: 0,
     patientCount7d: 0,
+    scheduledToday: 0,
   });
   const [loading, setLoading] = useState(true);
   const [batchLoading, setBatchLoading] = useState(false);
@@ -480,9 +480,10 @@ export default function NotificationsPage() {
       const result = res.data.result || {};
       const sent = (result.reminder_7d || 0) + (result.reminder_1d || 0) + (result.reminder_today || 0);
       const missed = result.missed || 0;
+      const failed = result.failed || 0;
       showToast(
-        'success',
-        'Batch complete',
+        failed ? 'error' : 'success',
+        failed ? `${failed} message${failed === 1 ? '' : 's'} failed` : 'Batch complete',
         `${sent} reminder${sent === 1 ? '' : 's'} sent · ${missed} missed visit${missed === 1 ? '' : 's'} flagged.`
       );
       refresh();
@@ -539,7 +540,7 @@ export default function NotificationsPage() {
   async function exportCsv() {
     setExporting(true);
     try {
-      const params = new URLSearchParams({ page: '1', limit: String(EXPORT_LIMIT) });
+      const params = new URLSearchParams({ page: '1', limit: String(EXPORT_LIMIT), export: '1' });
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (typeFilter !== 'all') params.set('type', typeFilter);
       if (search.trim()) params.set('search', search.trim());
@@ -551,7 +552,7 @@ export default function NotificationsPage() {
         return;
       }
 
-      const head = ['Patient', 'Kind', 'WhatsApp number', 'Reminder', 'Linked stage', 'Status', 'Sent at', 'Delivered at', 'Message'];
+      const head = ['Patient', 'Kind', 'WhatsApp number', 'Reminder', 'Linked stage', 'Status', 'Sent at', 'Failed at', 'Message'];
       const cell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
       const lines = [head.map(cell).join(',')];
 
@@ -563,8 +564,8 @@ export default function NotificationsPage() {
           getTypeInfo(row).label,
           linkedStage(row),
           STATUS_META[row.status]?.label || row.status || '',
-          row.sent_at || '',
-          row.delivered_at || '',
+          row.status === 'failed' || row.status === 'pending' ? '' : csvTime(row.sent_at),
+          row.status === 'failed' ? csvTime(row.sent_at || row.createdAt) : '',
           row.message_body || '',
         ].map(cell).join(','));
       });
@@ -573,12 +574,17 @@ export default function NotificationsPage() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `tinittracker-reminders-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.download = `tinittracker-reminders-${todayDateOnly()}.csv`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast('success', 'Export ready', `${rows.length} reminder${rows.length === 1 ? '' : 's'} exported as CSV.`);
+      const matching = res.data.total || rows.length;
+      if (matching > rows.length) {
+        showToast('error', 'Export is not complete', `Only the newest ${rows.length.toLocaleString()} of ${matching.toLocaleString()} reminders were exported. Use the filters to export the rest.`);
+      } else {
+        showToast('success', 'Export ready', `${rows.length.toLocaleString()} reminder${rows.length === 1 ? '' : 's'} exported as CSV.`);
+      }
     } catch (err) {
       showToast('error', 'Export failed', err.response?.data?.error || err.message);
     } finally {
@@ -663,18 +669,18 @@ export default function NotificationsPage() {
           icon={Send}
         />
         <StatCard
-          label="Delivered · last 7 days"
-          value={Number(stats.delivered7d || 0).toLocaleString()}
-          unit="received"
+          label="Patients reached · last 7 days"
+          value={Number(stats.patientCount7d || 0).toLocaleString()}
+          unit={stats.patientCount7d === 1 ? 'patient' : 'patients'}
 
-          icon={CheckCheck}
+          icon={Users}
         />
         <StatCard
-          label="Awaiting delivery"
-          value={Number(stats.awaiting || 0).toLocaleString()}
-          unit="open"
+          label="Visits due today"
+          value={Number(stats.scheduledToday || 0).toLocaleString()}
+          unit={stats.scheduledToday === 1 ? 'visit' : 'visits'}
 
-          icon={Clock}
+          icon={CalendarDays}
         />
         <StatCard
           label="Failed · last 7 days"
@@ -713,7 +719,7 @@ export default function NotificationsPage() {
 
           <span className="sched-filter-label">Status</span>
           <div className="sched-chip-group" role="group" aria-label="Filter by delivery status">
-            {STATUS_FILTERS.map((filter) => (
+            {STATUS_FILTERS.filter((f) => !f.onlyWhenUsed || countFor(f.value) > 0 || statusFilter === f.value).map((filter) => (
               <button
                 key={filter.value}
                 type="button"

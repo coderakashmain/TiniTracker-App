@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { isRupeePayment } from '@/lib/utils/payments';
+import { todayDateOnly } from '@/lib/utils/dates';
 import { Payment, Hospital, Subscription, sequelize } from '@/lib/db/models/index';
 
 // GET /api/provider/revenue — revenue intelligence and analytics
@@ -10,7 +11,7 @@ export async function GET(request) {
   if (errorResponse) return errorResponse;
 
   try {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayDateOnly();
     const currentMonth = today.slice(0, 7); // YYYY-MM
     const currentYear = today.slice(0, 4);   // YYYY
 
@@ -31,11 +32,9 @@ export async function GET(request) {
 
     // Initialize last 12 months in monthlyMap
     for (let i = 11; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(1);
-      d.setMonth(d.getMonth() - i);
+      const d = new Date(Date.UTC(Number(currentYear), Number(today.slice(5, 7)) - 1 - i, 1));
       const mKey = d.toISOString().slice(0, 7);
-      const mLabel = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+      const mLabel = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
       monthlyMap[mKey] = { month: mKey, label: mLabel, total: 0, count: 0 };
     }
 
@@ -43,7 +42,7 @@ export async function GET(request) {
       const amt = parseFloat(p.amount) || 0;
       totalRevenue += amt;
 
-      const dateStr = p.payment_date || (p.createdAt ? p.createdAt.toISOString().slice(0, 10) : '');
+      const dateStr = p.payment_date || (p.createdAt ? todayDateOnly('Asia/Kolkata', p.createdAt) : '');
       const mKey = dateStr.slice(0, 7);
 
       if (dateStr.startsWith(currentMonth)) {

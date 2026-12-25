@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
-import { addDays, format } from 'date-fns';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate, Notification, PatientHistory } from '@/lib/db/models/index';
 import { doctorTypeFilter, doctorStageType, hasPermission } from '@/lib/utils/rbac';
+import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
 // GET /api/patients/dashboard-activity
 export async function GET(request) {
@@ -18,9 +18,8 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const range       = searchParams.get('range') || '7';
     const hospitalId  = user.hospital_id;
-    const today       = new Date();
-    const todayStr    = format(today, 'yyyy-MM-dd');
-    const tomorrowStr = format(addDays(today, 1), 'yyyy-MM-dd');
+    const todayStr    = todayDateOnly();
+    const tomorrowStr = addDaysToDateOnly(todayStr, 1);
 
     // Forward schedule horizon: today, 7 days (default), 30 days, 1 year or all upcoming
     let scheduledFilter;
@@ -30,7 +29,8 @@ export async function GET(request) {
       scheduledFilter = todayStr;
     } else {
       const horizonDays = { '7': 7, '30': 30, '365': 365 }[range] ?? 7;
-      scheduledFilter = { [Op.between]: [todayStr, format(addDays(today, horizonDays), 'yyyy-MM-dd')] };
+      // Today counts as the first day.
+      scheduledFilter = { [Op.between]: [todayStr, addDaysToDateOnly(todayStr, horizonDays - 1)] };
     }
 
     // Patient-level filter (by patient_type)
@@ -183,7 +183,7 @@ export async function GET(request) {
           attributes: ['stage_name', 'type'],
           ...(stageType ? { where: templateWhere, required: true } : {}),
         },
-        { model: Patient, required: true, where: patientWhere, attributes: ['id', 'name', 'patient_type'] },
+        { model: Patient, required: true, where: { ...patientWhere, status: 'active' }, attributes: ['id', 'name', 'patient_type'] },
       ],
       order:  [['scheduled_date', 'ASC'], ['id', 'ASC']],
       limit:  500,

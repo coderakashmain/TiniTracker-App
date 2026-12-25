@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import axios from 'axios';
+import { todayDateOnly } from '@/lib/utils/dates';
 import PasswordStrengthMeter, { evaluatePassword } from '@/components/PasswordStrengthMeter';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -20,7 +21,7 @@ function fmt(d) {
 
 function SubBadge({ sub }) {
   if (!sub) return <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>No subscription</span>;
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayDateOnly();
   const expired = sub.ends_at < today;
   return (
     <span style={{
@@ -147,7 +148,7 @@ function CreateHospitalModal({ onClose, onSuccess }) {
 
 // ── Renew Subscription Modal ──────────────────────────────────────────────────
 function RenewModal({ hospitalId, onClose, onSuccess }) {
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayDateOnly();
   const [form, setForm] = useState({ plan: 'monthly', starts_at: today, ends_at: '', notes: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -203,7 +204,7 @@ function RenewModal({ hospitalId, onClose, onSuccess }) {
 
 // ── Record Payment Modal ──────────────────────────────────────────────────────
 function PaymentModal({ hospitalId, onClose, onSuccess }) {
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayDateOnly();
   const [form, setForm] = useState({ amount: '', currency: 'INR', payment_date: today, method: 'UPI', reference: '', notes: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -265,7 +266,7 @@ function PaymentModal({ hospitalId, onClose, onSuccess }) {
 // ── Hospital Row ──────────────────────────────────────────────────────────────
 function HospitalRow({ h, onRenew, onPayment }) {
   const [expanded, setExpanded] = useState(false);
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayDateOnly();
   const subExpired = h.subscription && h.subscription.ends_at < today;
 
   return (
@@ -377,7 +378,7 @@ export default function ProviderDashboard() {
     router.push('/provider/login');
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayDateOnly();
   const filtered = hospitals.filter(h =>
     !search || h.name?.toLowerCase().includes(search.toLowerCase()) || h.city?.toLowerCase().includes(search.toLowerCase())
   );

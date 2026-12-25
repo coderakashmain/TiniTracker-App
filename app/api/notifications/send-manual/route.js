@@ -25,14 +25,21 @@ export async function POST(request) {
     if (patient.hospital_id !== user.hospital_id)
       return NextResponse.json({ error: 'Access denied' }, { status: 403 });
 
-    await sendWhatsApp(patient.whatsapp_number, 'manual', {
+    const result = await sendWhatsApp(patient.whatsapp_number, 'manual', {
       patient_name:   patient.name,
       custom_message: message,
       hospital_name:  patient.Hospital?.name,
     }, patient.id, null, patient.hospital_id, null, { id: user.id, name: user.name || null });
 
+    if (!result.success) {
+      return NextResponse.json({
+        error: 'WhatsApp did not accept the message, so it was not sent. It is saved as failed under Notifications.',
+      }, { status: 502 });
+    }
+
     return NextResponse.json({ message: 'Manual notification sent' });
   } catch (err) {
+    console.error('Manual notification error:', err);
     return NextResponse.json({ error: 'Failed to send notification' }, { status: 500 });
   }
 }

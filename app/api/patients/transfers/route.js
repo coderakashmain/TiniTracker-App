@@ -5,6 +5,7 @@ import { sequelize, Patient, Hospital, TransferRequest } from '@/lib/db/models/i
 import { canAccessPatient, canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { normalizeWhatsappNumber } from '@/lib/utils/phone';
+import { planLimitProblem } from '@/lib/utils/subscriptions';
 
 const RECENT_DAYS = 14;
 
@@ -115,6 +116,9 @@ export async function POST(request) {
     if (!(await canAccessPatientAsync(user, patientType))) {
       return NextResponse.json({ error: 'Access denied — patient type mismatch' }, { status: 403 });
     }
+
+    const planProblem = await planLimitProblem(user.hospital_id, 'patients');
+    if (planProblem) return NextResponse.json({ error: planProblem, code: 'plan_limit' }, { status: 409 });
 
     const holders = await Patient.findAll({
       where: { whatsapp_number: number, hospital_id: { [Op.ne]: user.hospital_id } },
