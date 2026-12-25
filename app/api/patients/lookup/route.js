@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient } from '@/lib/db/models/index';
-import { canAccessPatient, hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, inScope } from '@/lib/utils/rbac';
 import { normalizeWhatsappNumber, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 
 // GET /api/patients/lookup?whatsapp=... — this hospital's patients on a number.
@@ -22,8 +22,8 @@ export async function GET(request) {
       where: { hospital_id: user.hospital_id, whatsapp_number: number },
       order: [['createdAt', 'DESC']],
     });
-    const seeAllTypes = await hasPermission(user, 'patients.view_all_types');
-    const patients = rows.filter((p) => seeAllTypes || canAccessPatient(user, p.patient_type));
+    const scope = await careScope(user);
+    const patients = rows.filter((p) => inScope(scope, p.patient_type));
 
     if (!patients.length) return NextResponse.json({ error: 'Patient not found' }, { status: 404 });
     return NextResponse.json({ patients });

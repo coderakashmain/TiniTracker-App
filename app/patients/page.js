@@ -228,14 +228,11 @@ export default function Patients() {
   const canView = hasUserPermission(user, 'patients.view');
   const canCreate = hasUserPermission(user, 'patients.create');
   const canEdit = hasUserPermission(user, 'patients.edit');
-  const canViewAllTypes = hasUserPermission(user, 'patients.view_all_types');
 
-  const isDrPreg = user?.role === 'doctor_pregnancy';
-  const isDrImm  = user?.role === 'doctor_immunization';
-  const isDoctor = isDrPreg || isDrImm;
-
-  // Doctors without view_all_types permission are locked to their department type
-  const isTypeLocked = isDoctor && !canViewAllTypes;
+  // People limited to one department only work with that patient type.
+  const isDrPreg = user?.care_scope === 'pregnancy';
+  const isDrImm  = user?.care_scope === 'immunization';
+  const isTypeLocked = isDrPreg || isDrImm;
   const lockedType = isTypeLocked ? (isDrPreg ? 'pregnant' : 'immunization') : '';
 
   const [patients,     setPatients]     = useState([]);
@@ -572,11 +569,11 @@ export default function Patients() {
                           }`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (!isDoctor) {
+                            if (!isTypeLocked) {
                               handleTabChange(p.patient_type === 'pregnant' ? 'pregnant' : 'immunization');
                             }
                           }}
-                          style={{ cursor: isDoctor ? 'default' : 'pointer' }}
+                          style={{ cursor: isTypeLocked ? 'default' : 'pointer' }}
                           title={isBothForPreg ? 'Pregnancy Care Completed' : `Filter to ${p.patient_type === 'pregnant' ? 'Pregnant Mothers' : 'Child Immunization'} only`}
                         >
                           {isBothForPreg

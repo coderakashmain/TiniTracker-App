@@ -895,9 +895,8 @@ export default function PatientDetail() {
   const canSkip = hasUserPermission(user, 'stages.skip');
   const canReschedule = hasUserPermission(user, 'stages.reschedule');
   const canRecordDelivery = hasUserPermission(user, 'stages.record_delivery') || canEdit;
-  const isDrPreg = user?.role === 'doctor_pregnancy';
-  const isDrImm  = user?.role === 'doctor_immunization';
-  const isDoctor = isDrPreg || isDrImm;
+  const isDrPreg = user?.care_scope === 'pregnancy';
+  const isDrImm  = user?.care_scope === 'immunization';
 
   const [patient, setPatient]     = useState(null);
   const [stages, setStages]       = useState([]);

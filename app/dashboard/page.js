@@ -174,8 +174,8 @@ export default function Dashboard() {
   const router = useRouter();
   const { user } = useAuthStore();
   const { unreadCount: _unreadCount, fetchUnreadCount } = useNotifStore();
-  const isDrPreg = user?.role === 'doctor_pregnancy';
-  const isDrImm  = user?.role === 'doctor_immunization';
+  const isDrPreg = user?.care_scope === 'pregnancy';
+  const isDrImm  = user?.care_scope === 'immunization';
   const canMarkVisit = hasUserPermission(user, 'stages.mark_visit');
 
   const [stats, setStats]                     = useState(null);

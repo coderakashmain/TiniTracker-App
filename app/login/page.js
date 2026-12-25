@@ -4,6 +4,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, CheckCircle, AlertCircle, ShieldCheck, HeartPulse, Activity, Mail, KeyRound, Lock } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
 import api from '@/lib/api';
+import { safeNextPath, withNext } from '@/lib/utils/nextPath';
+import PasswordStrengthMeter, { evaluatePassword } from '@/components/PasswordStrengthMeter';
 import './login.css';
 
 /* ─────────────────────────────────────────────────────────────
@@ -92,7 +94,11 @@ function ForgotPasswordModal({ onClose, onSuccess }) {
   // ── Step 3: reset password ────────────────────────────────
   async function handleResetPassword(e) {
     e.preventDefault();
-    if (newPwd.length < 8) { setError('Password must be at least 8 characters.'); return; }
+    const check = evaluatePassword(newPwd);
+    if (!check.isValid) {
+      setError(`Password is not strong enough. Missing: ${check.missing.map((m) => m.shortLabel).join(', ')}`);
+      return;
+    }
     if (newPwd !== confirmPwd) { setError('Passwords do not match.'); return; }
     setLoading(true); setError('');
     try {
@@ -277,7 +283,7 @@ function ForgotPasswordModal({ onClose, onSuccess }) {
                   id="fp-new-pwd"
                   className="login-input"
                   type={showPwd ? 'text' : 'password'}
-                  placeholder="At least 8 characters"
+                  placeholder="8+ characters with letters, numbers and a symbol"
                   value={newPwd}
                   onChange={(e) => setNewPwd(e.target.value)}
                   style={{ paddingRight: '2.75rem' }}
@@ -294,6 +300,7 @@ function ForgotPasswordModal({ onClose, onSuccess }) {
                   {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
               </div>
+              <PasswordStrengthMeter password={newPwd} showChecklist={false} />
             </div>
             <div className="login-form-group">
               <label className="login-form-label" htmlFor="fp-confirm-pwd">Confirm new password</label>
@@ -327,7 +334,7 @@ function ForgotPasswordModal({ onClose, onSuccess }) {
             <button
               type="submit"
               className="login-submit-btn"
-              disabled={loading || newPwd.length < 8}
+              disabled={loading || !newPwd}
             >
               {loading
                 ? <span className="spinner" style={{ width: 16, height: 16, borderWidth: 2, borderColor: '#ffffff', borderTopColor: 'transparent' }} />
@@ -366,14 +373,14 @@ function LoginForm() {
   const fromSetup    = searchParams.get('setupComplete') === '1';
   const prefilled    = searchParams.get('email') || '';
   // ?next= is set by middleware when redirecting unauthenticated users to /login
-  const nextPath     = searchParams.get('next') || '/dashboard';
+  const nextPath     = safeNextPath(searchParams.get('next'));
 
-  // Redirect if already logged in
+  // Also runs right after signing in, here or with a new password.
   useEffect(() => {
     if (isHydrated && isAuthenticated) {
-      router.replace(user?.force_password_change ? '/change-password' : '/dashboard');
+      router.replace(user?.force_password_change ? withNext('/change-password', nextPath) : nextPath);
     }
-  }, [isHydrated, isAuthenticated, user, router]);
+  }, [isHydrated, isAuthenticated, user, nextPath, router]);
 
   const [identifier, setIdentifier] = useState(prefilled);
   const [password, setPassword]     = useState('');
@@ -428,8 +435,6 @@ function LoginForm() {
         }
       }
       setAuth(res.data.token, res.data.user, rememberMe);
-      if (res.data.user?.force_password_change) router.push('/change-password');
-      else router.push(nextPath);
     } catch (err) {
       const apiError = err.response?.data?.error;
       const blockCodes = ['subscription_expired', 'hospital_blocked', 'user_blocked'];
@@ -447,8 +452,6 @@ function LoginForm() {
   function handleForgotSuccess(token, user) {
     setShowForgot(false);
     setAuth(token, user, true);
-    if (user?.force_password_change) router.push('/change-password');
-    else router.push('/dashboard');
   }
 
   if (isHydrated && isAuthenticated) {

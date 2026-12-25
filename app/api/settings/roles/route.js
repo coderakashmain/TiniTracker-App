@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Role, RolePermission, User, sequelize } from '@/lib/db/models/index';
-import { DEFAULT_ROLES, ALL_PERMISSIONS, getUserPermissions, hasPermission, roleNameTaken } from '@/lib/utils/rbac';
+import { ALL_PERMISSIONS, CARE_TYPES, careScope, getUserPermissions, hasPermission, roleCareType, roleNameTaken } from '@/lib/utils/rbac';
 import { nameProblem } from '@/lib/utils/patientRules';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 
@@ -56,6 +56,7 @@ export async function GET(request) {
       key: r.key,
       name: r.name,
       dept: r.dept,
+      care_type: roleCareType(r),
       description: r.description,
       color: r.color,
       bg: r.bg,
@@ -81,13 +82,26 @@ export async function POST(request) {
   }
 
   try {
-    const { name, dept, description, color, bg, border, copyPermissionsFrom } = await request.json();
+    const { name, dept, description, color, bg, border, copyPermissionsFrom, care_type } = await request.json();
 
     const problem = nameProblem(name, 'Role name', 100);
     if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     if (await roleNameTaken(user.hospital_id, name)) {
       return NextResponse.json({ error: 'A role with this name already exists' }, { status: 409 });
+    }
+
+    // Not said: the same department as the role it is copied from.
+    const source = copyPermissionsFrom
+      ? await Role.findOne({ where: { hospital_id: user.hospital_id, key: copyPermissionsFrom } })
+      : null;
+    const careType = (care_type === undefined ? roleCareType(source || { key: copyPermissionsFrom }) : care_type) || null;
+    if (careType && !CARE_TYPES.includes(careType)) {
+      return NextResponse.json({ error: 'Choose which patients this role works with' }, { status: 400 });
+    }
+    const scope = await careScope(user);
+    if (scope && careType !== scope) {
+      return NextResponse.json({ error: 'You can only create roles for the patients you work with yourself' }, { status: 403 });
     }
 
     // Generate a unique clean role key
@@ -108,6 +122,7 @@ export async function POST(request) {
       key: roleKey,
       name: name.trim(),
       dept: dept ? dept.trim() : 'General',
+      care_type: careType,
       description: description ? description.trim() : null,
       color: color || '#00857c',
       bg: bg || '#e8f7f2',
@@ -125,6 +140,9 @@ export async function POST(request) {
         templatePerms[p.permission_key] = p.enabled;
       }
     }
+
+    // The role starts limited to its department; without one it sees every patient.
+    templatePerms['patients.view_all_types'] = !careType;
 
     // Nobody can put more into a new role than they have themselves.
     const mine = await getUserPermissions(user);
@@ -145,6 +163,7 @@ export async function POST(request) {
         key: newRole.key,
         name: newRole.name,
         dept: newRole.dept,
+        care_type: newRole.care_type,
         description: newRole.description,
         color: newRole.color,
         bg: newRole.bg,

@@ -6,6 +6,8 @@ import { isEmailVerified, deleteOtp } from '@/lib/otpStore';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 import { getPlatformSettings } from '@/lib/services/platformSettings.service';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
+import { setSessionCookie, signUserToken } from '@/lib/utils/session';
+import { passwordProblem } from '@/lib/utils/validation';
 
 export async function POST(request) {
   try {
@@ -85,8 +87,8 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Phone number is required.' }, { status: 400 });
     if (!password)
       return NextResponse.json({ error: 'Password is required.' }, { status: 400 });
-    if (password.length < 8)
-      return NextResponse.json({ error: 'Password must be at least 8 characters.' }, { status: 400 });
+    const weakPassword = passwordProblem(password);
+    if (weakPassword) return NextResponse.json({ error: weakPassword }, { status: 400 });
     if (password !== confirm_password)
       return NextResponse.json({ error: 'Passwords do not match.' }, { status: 400 });
 
@@ -153,11 +155,7 @@ export async function POST(request) {
       console.error('Failed to seed hospital roles:', seedErr);
     }
 
-    const token = jwt.sign(
-      { id: createdUser.id, type: 'user', role: createdUser.role, hospital_id: createdHospital.id },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
-    );
+    const token = signUserToken(createdUser);
 
     console.log(`✅ Free Trial registered — Hospital: "${hospital_name}" | Owner: ${email}`);
 
@@ -182,13 +180,7 @@ export async function POST(request) {
       { status: 201 }
     );
 
-    res.cookies.set('tinitraker_token', token, {
-      path: '/',
-      maxAge: 30 * 24 * 60 * 60,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      httpOnly: true,
-    });
+    setSessionCookie(res, token);
 
     return res;
   } catch (err) {

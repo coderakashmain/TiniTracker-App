@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { ProviderAdmin } from '@/lib/db/models/index';
 import { syncAllEnvAdmins, isEnvAdmin } from '@/lib/services/providerEnvAuth.service';
+import { passwordProblem } from '@/lib/utils/validation';
 
 // GET /api/provider/admins — list all provider admin accounts
 export async function GET(request) {
@@ -58,9 +59,8 @@ export async function POST(request) {
     if (!email || !email.trim()) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 });
     }
-    if (!password || password.length < 8) {
-      return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
-    }
+    const weakPassword = passwordProblem(password);
+    if (weakPassword) return NextResponse.json({ error: weakPassword }, { status: 400 });
     if (!['superadmin', 'support'].includes(role)) {
       return NextResponse.json({ error: 'Role must be superadmin or support' }, { status: 400 });
     }

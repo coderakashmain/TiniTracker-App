@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { User, Hospital } from '@/lib/db/models/index';
-import { toPublicHospital } from '@/lib/utils/hospital';
 import { getPlatformSettings } from '@/lib/services/platformSettings.service';
-import { getUserPermissions, isAdmin } from '@/lib/utils/rbac';
+import { sessionUser } from '@/lib/services/sessionUser.service';
+import { isAdmin } from '@/lib/utils/rbac';
 import { hasLivePlan } from '@/lib/utils/subscriptions';
 import { signUserToken, setSessionCookie } from '@/lib/utils/session';
 import { userBlockedMessage } from '@/lib/utils/accountStatus';
@@ -84,26 +84,7 @@ export async function POST(request) {
 
     const token = signUserToken(user, { remember });
 
-    const permissions = await getUserPermissions(user);
-
-    const res = NextResponse.json({
-      token,
-      user: {
-        id:                    user.id,
-        name:                  user.name,
-        email:                 user.email,
-        role:                  user.role,
-        hospital_id:           user.hospital_id,
-        hospital:              user.Hospital?.name,
-        hospital_name:         user.Hospital?.name,
-        hospital_address:      user.Hospital?.address,
-        hospital_phone:        user.Hospital?.phone,
-        Hospital:              toPublicHospital(user.Hospital),
-        force_password_change: user.force_password_change ?? false,
-        subscription_expired:  planExpired,
-        permissions,
-      }
-    });
+    const res = NextResponse.json({ token, user: await sessionUser(user) });
 
     setSessionCookie(res, token, { remember });
 

@@ -3,7 +3,7 @@ import { Op, literal } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { sequelize, Hospital, Patient } from '@/lib/db/models/index';
 import { generateStages } from '@/lib/services/stage.service';
-import { doctorTypeFilter, doctorStageType, canAccessPatient, hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, inScope, scopePatientTypes } from '@/lib/utils/rbac';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { normalizeWhatsappNumber, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 import { parsePagination } from '@/lib/utils/validation';
@@ -33,18 +33,16 @@ export async function GET(request) {
 
     const hospitalId = user.hospital_id;
 
-    // Role-based type filtering. patients.view_all_types lifts the doctor
-    // department restriction entirely.
-    const seeAllTypes = await hasPermission(user, 'patients.view_all_types');
-    const doctorTypes = seeAllTypes ? null : doctorTypeFilter(user);
-    const stageType   = seeAllTypes ? null : doctorStageType(user);
+    // Doctors only get the patients and visits of their own department.
+    const stageType   = await careScope(user);
+    const doctorTypes = scopePatientTypes(stageType);
 
     // Everything except the type tab, so the tab numbers match what each tab shows.
     const conditions = [];
 
     // A pregnancy doctor's work is done once the baby is born, so delivered
     // mothers are listed as completed and must be filtered as completed too.
-    const deliveredIsDone = user.role === 'doctor_pregnancy';
+    const deliveredIsDone = stageType === 'pregnancy';
     if (status && deliveredIsDone) {
       conditions.push(status === 'completed'
         ? { [Op.or]: [{ status }, { patient_type: 'both' }] }
@@ -158,7 +156,7 @@ export async function GET(request) {
     });
 
     const formattedRows = rows.map((p) => {
-      if (user.role === 'doctor_pregnancy' && p.patient_type === 'both') {
+      if (deliveredIsDone && p.patient_type === 'both') {
         return {
           ...p,
           status: 'completed',
@@ -220,11 +218,12 @@ export async function POST(request) {
       return NextResponse.json({ error: WHATSAPP_NUMBER_HINT }, { status: 400 });
     }
 
-    // Role-based check
-    if (user.role === 'doctor_pregnancy' && patient_type !== 'pregnant')
-      return NextResponse.json({ error: 'Pregnancy doctors can only register pregnant patients' }, { status: 403 });
-    if (user.role === 'doctor_immunization' && patient_type !== 'immunization')
-      return NextResponse.json({ error: 'Immunization doctors can only register immunization patients' }, { status: 403 });
+    const scope = await careScope(user);
+    if (!inScope(scope, patient_type)) {
+      return NextResponse.json({
+        error: scope === 'pregnancy' ? 'You can only register pregnant patients' : 'You can only register children for immunization',
+      }, { status: 403 });
+    }
 
     const problem = firstProblem(
       nameProblem(name),
@@ -251,7 +250,6 @@ export async function POST(request) {
     // A family can share one phone, so a used number is a question, not a refusal:
     // staff confirm with allow_same_number. Our hospital row is locked so a double
     // click can't register the same patient twice.
-    const seeAllTypes = await hasPermission(user, 'patients.view_all_types');
     const { patient, conflict } = await sequelize.transaction(async (t) => {
       await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
 
@@ -273,7 +271,7 @@ export async function POST(request) {
               error:   'patient_exists_here',
               message: 'This WhatsApp number is already used by a patient at your hospital.',
               patients: here
-                .filter((p) => seeAllTypes || canAccessPatient(user, p.patient_type))
+                .filter((p) => inScope(scope, p.patient_type))
                 .map(({ id, name, patient_type, child_name, status }) => ({ id, name, patient_type, child_name, status })),
             },
           };

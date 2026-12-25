@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
+import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientHistory } from '@/lib/db/models/index';
-import { canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, inScope } from '@/lib/utils/rbac';
+import { historyInScope } from '@/lib/services/careScope.service';
 
 // GET /api/patients/[id]/history
 // Returns a paginated page of the append-only audit log for a patient.
@@ -22,7 +24,8 @@ export async function GET(request, { params }) {
     if (!patient) return NextResponse.json({ error: 'Patient not found' }, { status: 404 });
     if (patient.hospital_id !== user.hospital_id)
       return NextResponse.json({ error: 'Access denied' }, { status: 403 });
-    if (!(await canAccessPatientAsync(user, patient.patient_type)))
+    const scope = await careScope(user);
+    if (!inScope(scope, patient.patient_type))
       return NextResponse.json({ error: 'Access denied — patient type mismatch' }, { status: 403 });
 
     const { searchParams } = new URL(request.url);
@@ -33,7 +36,7 @@ export async function GET(request, { params }) {
     const offset = (page - 1) * limit;
 
     const { count, rows } = await PatientHistory.findAndCountAll({
-      where: { patient_id: id },
+      where: { patient_id: id, [Op.and]: historyInScope(scope) },
       order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit,
       offset,

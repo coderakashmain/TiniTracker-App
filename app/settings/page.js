@@ -75,6 +75,24 @@ function roleIconFor(key) {
   return Stethoscope;
 }
 
+const CARE_TYPE_OPTIONS = [
+  { value: '',             label: 'All patients' },
+  { value: 'pregnancy',    label: 'Pregnancy only' },
+  { value: 'immunization', label: 'Immunization only' },
+];
+
+// Roles copied from a doctor start with that doctor's patients.
+const DOCTOR_CARE_TYPES = { doctor_pregnancy: 'pregnancy', doctor_immunization: 'immunization' };
+
+const EMPTY_ROLE = {
+  name: '',
+  dept: 'General Care',
+  description: '',
+  color: '#00857c',
+  copyPermissionsFrom: 'staff',
+  care_type: '',
+};
+
 function roleShort(name) {
   if (!name) return '';
   return name.length > 16 ? name.split(' ')[0] : name;
@@ -153,13 +171,8 @@ export default function SettingsPage() {
   // Custom Role Modal State
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [creatingRole, setCreatingRole] = useState(false);
-  const [newRoleForm, setNewRoleForm] = useState({
-    name: '',
-    dept: 'General Care',
-    description: '',
-    color: '#00857c',
-    copyPermissionsFrom: 'staff',
-  });
+  const [newRoleForm, setNewRoleForm] = useState(EMPTY_ROLE);
+  const [savingCareType, setSavingCareType] = useState(null); // role id
 
   // Delete Custom Role Confirmation
   const [deletingRoleId, setDeletingRoleId] = useState(null);
@@ -234,9 +247,17 @@ export default function SettingsPage() {
     return new Set(Object.keys(initialMatrix).filter((key) => key === user?.role || outranks(initialMatrix[key])));
   }, [initialMatrix, isAdminUser, user]);
 
+  // Roles without a department see every patient, so "Access All Types" is always on for them.
+  const seesEveryone = (roleKey) => !roles.find((r) => r.key === roleKey)?.care_type;
+
   /** Why this person can't change this checkbox, or null. The server checks the same. */
   function permissionLock(roleKey, permKey) {
     if (roleKey === 'admin') return 'Admin permissions are permanent';
+    if (permKey === 'patients.view_all_types' && seesEveryone(roleKey)) {
+      return roleKey.startsWith('custom_')
+        ? 'This role works with all patients. To limit it, change "Works with" on its card above.'
+        : 'This role always works with all patients';
+    }
     if (roleKey === user?.role) return 'You cannot change the permissions of your own role';
     if (lockedRoles.has(roleKey)) return 'This role has more access than yours';
     if (!hasUserPermission(user, permKey) && !initialMatrix[roleKey]?.[permKey]) {
@@ -281,13 +302,7 @@ export default function SettingsPage() {
       await api.post('/settings/roles', newRoleForm);
       showToast('success', 'Role Created', `Custom role "${newRoleForm.name}" created successfully.`);
       setShowRoleModal(false);
-      setNewRoleForm({
-        name: '',
-        dept: 'General Care',
-        description: '',
-        color: '#00857c',
-        copyPermissionsFrom: 'staff',
-      });
+      setNewRoleForm(EMPTY_ROLE);
       const [pRes, rRes] = await Promise.all([
         api.get('/settings/permissions'),
         api.get('/settings/roles'),
@@ -299,6 +314,24 @@ export default function SettingsPage() {
       showToast('error', 'Error Creating Role', err.response?.data?.error || 'Failed to create role');
     } finally {
       setCreatingRole(false);
+    }
+  }
+
+  async function handleCareTypeChange(role, careType) {
+    setSavingCareType(role.id);
+    try {
+      await api.patch(`/settings/roles/${role.id}`, { care_type: careType || null });
+      setRoles((prev) => prev.map((r) => (r.id === role.id ? { ...r, care_type: careType || null } : r)));
+      // Only this checkbox follows; other unsaved ticks stay as they are.
+      const follow = (matrix) => ({ ...matrix, [role.key]: { ...matrix[role.key], 'patients.view_all_types': !careType } });
+      setPermMatrix(follow);
+      setInitialMatrix(follow);
+      const label = CARE_TYPE_OPTIONS.find((o) => o.value === careType)?.label;
+      showToast('success', 'Role Updated', `${role.name} works with: ${label}`);
+    } catch (err) {
+      showToast('error', 'Save Failed', err.response?.data?.error || 'Could not change the role');
+    } finally {
+      setSavingCareType(null);
     }
   }
 
@@ -477,6 +510,18 @@ export default function SettingsPage() {
                             {r.is_system ? 'Default' : 'Custom'}
                           </span>
                         </div>
+                        {!r.is_system && (
+                          <label className="role-care">
+                            <span>Works with</span>
+                            <select
+                              value={r.care_type || ''}
+                              disabled={savingCareType === r.id || lockedRoles.has(r.key)}
+                              onChange={(e) => handleCareTypeChange(r, e.target.value)}
+                            >
+                              {CARE_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </select>
+                          </label>
+                        )}
                         <div className="role-foot">
                           <span className="role-members">{members} active member{members === 1 ? '' : 's'}</span>
                           <div className="role-foot-actions">
@@ -573,12 +618,13 @@ export default function SettingsPage() {
                             <div className="perm-roles">
                               {displayedRoles.map((r) => {
                                 const isAdmin = r.key === 'admin';
-                                const isChecked = isAdmin || Boolean(permMatrix[r.key]?.[perm.key]);
+                                const isAlwaysOn = isAdmin || (perm.key === 'patients.view_all_types' && !r.care_type);
+                                const isChecked = isAlwaysOn || Boolean(permMatrix[r.key]?.[perm.key]);
                                 const lock = permissionLock(r.key, perm.key);
                                 return (
                                   <label
                                     key={`${r.key}-${perm.key}`}
-                                    className={`perm-cell${isAdmin ? ' is-locked' : lock ? ' is-off-limits' : ''}`}
+                                    className={`perm-cell${isAlwaysOn ? ' is-locked' : lock ? ' is-off-limits' : ''}`}
                                     title={lock || `Toggle ${perm.label} for ${r.name}`}
                                   >
                                     <input
@@ -1010,13 +1056,29 @@ export default function SettingsPage() {
                     <select
                       id="role-base"
                       value={newRoleForm.copyPermissionsFrom}
-                      onChange={(e) => setNewRoleForm({ ...newRoleForm, copyPermissionsFrom: e.target.value })}
+                      onChange={(e) => setNewRoleForm({
+                        ...newRoleForm,
+                        copyPermissionsFrom: e.target.value,
+                        care_type: DOCTOR_CARE_TYPES[e.target.value] || '',
+                      })}
                     >
                       <option value="staff">Clinical Staff (Standard Care Coordinator)</option>
                       <option value="doctor_pregnancy">Doctor – Pregnancy (Antenatal Specialist)</option>
                       <option value="doctor_immunization">Doctor – Immunization (Pediatric Specialist)</option>
                     </select>
                     <span className="hint">You can adjust each permission in the matrix after creating the role.</span>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="role-care">Works with</label>
+                    <select
+                      id="role-care"
+                      value={newRoleForm.care_type}
+                      onChange={(e) => setNewRoleForm({ ...newRoleForm, care_type: e.target.value })}
+                    >
+                      {CARE_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                    <span className="hint">People with this role only see these patients and their visits.</span>
                   </div>
                 </div>
 

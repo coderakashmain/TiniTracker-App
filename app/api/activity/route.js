@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate, Notification, User, PatientHistory } from '@/lib/db/models/index';
-import { doctorTypeFilter, hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, scopePatientTypes } from '@/lib/utils/rbac';
+import { historyInScope, messagesInScope } from '@/lib/services/careScope.service';
 import { dayEnd, dayStart } from '@/lib/utils/dates';
 
 const MAX_SOURCE_ROWS = 1000;
@@ -64,7 +65,9 @@ export async function GET(request) {
     const to      = searchParams.get('to');    // YYYY-MM-DD
     const offset  = (page - 1) * limit;
     const hospitalId = user.hospital_id;
-    const doctorTypes  = doctorTypeFilter(user);
+    // Doctors only see their own department's patients, visits and messages.
+    const scope       = await careScope(user);
+    const doctorTypes = scopePatientTypes(scope);
     const patientBaseWhere = { hospital_id: hospitalId };
     if (doctorTypes) patientBaseWhere.patient_type = { [Op.in]: doctorTypes };
 
@@ -99,6 +102,13 @@ export async function GET(request) {
       required: true,
       where: patientBaseWhere,
       attributes: ['id', 'name'],
+    });
+
+    const templateInclude = () => ({
+      model: StageTemplate,
+      as: 'template',
+      attributes: ['stage_name'],
+      ...(scope ? { where: { type: scope }, required: true } : {}),
     });
 
     // ── SPECIFIC TYPE — true DB-level pagination ───────────────────────────
@@ -156,7 +166,7 @@ export async function GET(request) {
 
     if (type === 'patient') {
       const { count, rows } = await PatientHistory.findAndCountAll({
-        where: { event_type: { [Op.in]: PATIENT_EVENTS }, ...mkDateWhere('createdAt') },
+        where: { event_type: { [Op.in]: PATIENT_EVENTS }, ...mkDateWhere('createdAt'), [Op.and]: historyInScope(scope) },
         include: [patientInclude()], order: [['createdAt', 'DESC']], limit, offset,
       });
       const userMap = await fetchUserNames(rows.map(r => r.performed_by));
@@ -181,12 +191,12 @@ export async function GET(request) {
       };
 
       const patientStageInclude = [{ model: Patient, required: true, where: patientBaseWhere, attributes: ['id', 'name'] }];
-      const tplInclude = [{ model: StageTemplate, as: 'template', attributes: ['stage_name'] }];
+      const tplInclude = [templateInclude()];
 
       const [vsCount, vsRows, rsCount, rsRows] = await Promise.all([
-        PatientStage.count({ where: vsWhere, include: patientStageInclude }),
+        PatientStage.count({ where: vsWhere, include: [...patientStageInclude, ...tplInclude] }),
         PatientStage.findAll({ where: vsWhere, include: [...patientStageInclude, ...tplInclude], order: [['updatedAt','DESC']], limit: MAX_SOURCE_ROWS }),
-        PatientStage.count({ where: rsWhere, include: patientStageInclude }),
+        PatientStage.count({ where: rsWhere, include: [...patientStageInclude, ...tplInclude] }),
         PatientStage.findAll({ where: rsWhere, include: [...patientStageInclude, ...tplInclude], order: [['updatedAt','DESC']], limit: MAX_SOURCE_ROWS }),
       ]);
 
@@ -229,7 +239,7 @@ export async function GET(request) {
     }
 
     if (type === 'notification') {
-      const where = { ...mkDateWhere('sent_at') };
+      const where = { ...mkDateWhere('sent_at'), [Op.and]: messagesInScope(scope) };
       const { count, rows } = await Notification.findAndCountAll({
         where, include: [patientInclude()], order: [['sent_at','DESC']], limit, offset,
       });
@@ -250,7 +260,7 @@ export async function GET(request) {
     const dateWhere = mkDateWhere('createdAt');
     const dateWhereUpd = mkDateWhere('updatedAt');
     const dateWhereSent = mkDateWhere('sent_at');
-    const tplInclude = [{ model: StageTemplate, as: 'template', attributes: ['stage_name'] }];
+    const tplInclude = [templateInclude()];
 
     const [regs, deliveries, visited, skipped, rescheduled, notifs, patientEvents] = await Promise.all([
       Patient.findAll({
@@ -280,7 +290,7 @@ export async function GET(request) {
         order: [['updatedAt','DESC']], limit: MAX_SOURCE_ROWS,
       }),
       Notification.findAll({
-        where: { ...dateWhereSent },
+        where: { ...dateWhereSent, [Op.and]: messagesInScope(scope) },
         include: [patientInclude()],
         order: [['sent_at','DESC']], limit: MAX_SOURCE_ROWS,
       }),
@@ -288,6 +298,7 @@ export async function GET(request) {
         where: {
           event_type: { [Op.in]: PATIENT_EVENTS },
           ...dateWhere,
+          [Op.and]: historyInScope(scope),
         },
         include: [patientInclude()],
         order: [['createdAt','DESC']],

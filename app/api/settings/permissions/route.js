@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Role, RolePermission } from '@/lib/db/models/index';
-import { PERMISSION_GROUPS, ALL_PERMISSIONS, DEFAULT_ROLES, DEFAULT_ROLE_PERMISSIONS, ROLES, hasPermission, permissionChangeProblem } from '@/lib/utils/rbac';
+import { PERMISSION_GROUPS, ALL_PERMISSIONS, DEFAULT_ROLES, DEFAULT_ROLE_PERMISSIONS, ROLES, hasPermission, permissionChangeProblem, roleCareType } from '@/lib/utils/rbac';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 
 // GET /api/settings/permissions — Fetch full permission matrix
@@ -61,6 +61,11 @@ export async function GET(request) {
       }
     }
 
+    // A role without a department always sees every patient.
+    for (const r of roles) {
+      if (!roleCareType(r)) matrix[r.key]['patients.view_all_types'] = true;
+    }
+
     return NextResponse.json({
       groups: PERMISSION_GROUPS,
       roles: roles.map(r => ({
@@ -68,6 +73,7 @@ export async function GET(request) {
         key: r.key,
         name: r.name,
         dept: r.dept,
+        care_type: roleCareType(r),
         color: r.color,
         bg: r.bg,
         border: r.border,
@@ -107,10 +113,11 @@ export async function PUT(request) {
     }
 
     const [hospitalRoles, saved] = await Promise.all([
-      Role.findAll({ where: { hospital_id: user.hospital_id }, attributes: ['key'] }),
+      Role.findAll({ where: { hospital_id: user.hospital_id }, attributes: ['key', 'care_type'] }),
       RolePermission.findAll({ where: { hospital_id: user.hospital_id } }),
     ]);
     const roleKeys = new Set([...DEFAULT_ROLES, ...hospitalRoles].map((r) => r.key));
+    const withoutDepartment = new Set([...DEFAULT_ROLES, ...hospitalRoles].filter((r) => !roleCareType(r)).map((r) => r.key));
     const rows = new Map(saved.map((r) => [`${r.role_key}|${r.permission_key}`, r]));
 
     // The page sends every checkbox, so pick out what is really different.
@@ -124,6 +131,7 @@ export async function PUT(request) {
         if (!ALL_PERMISSIONS.includes(permKey)) {
           return NextResponse.json({ error: `Unknown permission: ${permKey}` }, { status: 400 });
         }
+        if (permKey === 'patients.view_all_types' && withoutDepartment.has(rKey)) continue; // always on, see GET
         const row = rows.get(`${rKey}|${permKey}`);
         const current = Boolean(row ? row.enabled : DEFAULT_ROLE_PERMISSIONS[rKey]?.[permKey]);
         if (current !== Boolean(isEnabled)) {

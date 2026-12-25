@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate } from '@/lib/db/models/index';
-import { doctorStageType, canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
+import { canAccessPatientAsync, careScope, hasPermission } from '@/lib/utils/rbac';
 
 // GET /api/patients/[id]/stages
 export async function GET(request, { params }) {
@@ -23,8 +23,7 @@ export async function GET(request, { params }) {
     if (!(await canAccessPatientAsync(user, patient.patient_type)))
       return NextResponse.json({ error: 'Access denied — patient type mismatch' }, { status: 403 });
 
-    const seeAllTypes = await hasPermission(user, 'patients.view_all_types');
-    const stageType = seeAllTypes ? null : doctorStageType(user);
+    const stageType = await careScope(user);
     const templateWhere = stageType ? { type: stageType } : {};
 
     const stages = await PatientStage.findAll({

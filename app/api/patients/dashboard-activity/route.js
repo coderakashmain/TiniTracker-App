@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate, Notification, PatientHistory } from '@/lib/db/models/index';
-import { doctorTypeFilter, doctorStageType, hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, scopePatientTypes } from '@/lib/utils/rbac';
+import { messagesInScope } from '@/lib/services/careScope.service';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
 // GET /api/patients/dashboard-activity
@@ -34,14 +35,13 @@ export async function GET(request) {
     }
 
     // Patient-level filter (by patient_type)
-    const seeAllTypes  = await hasPermission(user, 'patients.view_all_types');
-    const doctorTypes  = seeAllTypes ? null : doctorTypeFilter(user);
+    const stageType    = await careScope(user);
+    const doctorTypes  = scopePatientTypes(stageType);
     const patientWhere = { hospital_id: hospitalId };
     if (doctorTypes) patientWhere.patient_type = { [Op.in]: doctorTypes };
 
     // Stage-level filter (by StageTemplate.type) — prevents immunization stages
     // of 'both'-type patients leaking into a pregnancy doctor's view
-    const stageType = seeAllTypes ? null : doctorStageType(user);
     const templateWhere = stageType ? { type: stageType } : {};
 
     const recentRegistrations = await Patient.findAll({
@@ -83,6 +83,7 @@ export async function GET(request) {
       where: {
         type:   { [Op.in]: ['reminder_7d', 'reminder_1d', 'reminder_today'] },
         status: { [Op.in]: ['sent', 'delivered', 'read'] },
+        [Op.and]: messagesInScope(stageType),
       },
       include: [
         { model: Patient, required: true, where: patientWhere, attributes: ['id', 'name', 'patient_type'] },
@@ -93,7 +94,6 @@ export async function GET(request) {
           include: [{
             model: StageTemplate, as: 'template',
             attributes: ['stage_name'],
-            ...(stageType ? { where: { type: stageType }, required: true } : {}),
           }],
         },
       ],
@@ -102,7 +102,7 @@ export async function GET(request) {
     });
 
     const registrationEvents = recentRegistrations.map((p) => {
-      const isMother = user.role === 'doctor_pregnancy' || p.patient_type === 'pregnant';
+      const isMother = stageType === 'pregnancy' || p.patient_type === 'pregnant';
       return {
         type:        isMother ? 'mother_registered' : 'child_registered',
         kind:        'Registration',

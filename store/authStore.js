@@ -45,6 +45,7 @@ export const useAuthStore = create(
       // Deliberately NOT persisted, so a stale localStorage entry can never
       // grant access or cause a redirect loop with the server-side proxy.
       sessionChecked: false,
+      sessionEnded: false,
       isHydrated: false,
       setHydrated: (val) => set({ isHydrated: val }),
 
@@ -64,7 +65,8 @@ export const useAuthStore = create(
 
       can: (permissionKey) => hasUserPermission(get().user, permissionKey),
 
-      logout: async () => {
+      // `ended`: the session stopped working, so signing in again returns to this page.
+      logout: async ({ ended = false } = {}) => {
         if (typeof window !== 'undefined') {
           // Expire the httpOnly cookie before navigating away so the proxy does
           // not bounce the user back to a protected page with a still-valid
@@ -81,6 +83,7 @@ export const useAuthStore = create(
           isAuthenticated: false,
           isRemembered: false,
           sessionChecked: true,
+          sessionEnded: ended,
         });
       },
 
@@ -96,7 +99,7 @@ export const useAuthStore = create(
             set({ user: data.user, isAuthenticated: !!data.user, sessionChecked: true });
           } else if (res.status === 401 || res.status === 403) {
             // Token invalid/expired or account blocked/expired — force logout.
-            await get().logout();
+            await get().logout({ ended: true });
           } else {
             // Server/network problem (not an auth rejection): keep the
             // optimistic persisted state to avoid a proxy redirect loop while

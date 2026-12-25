@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, Hospital } from '@/lib/db/models/index';
 import { sendWhatsApp } from '@/lib/services/whatsapp.service';
-import { hasPermission } from '@/lib/utils/rbac';
+import { canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
 
 // POST /api/notifications/send-manual
 export async function POST(request) {
@@ -24,6 +24,8 @@ export async function POST(request) {
     if (!patient) return NextResponse.json({ error: 'Patient not found' }, { status: 404 });
     if (patient.hospital_id !== user.hospital_id)
       return NextResponse.json({ error: 'Access denied' }, { status: 403 });
+    if (!(await canAccessPatientAsync(user, patient.patient_type)))
+      return NextResponse.json({ error: 'Access denied — patient type mismatch' }, { status: 403 });
 
     const result = await sendWhatsApp(patient.whatsapp_number, 'manual', {
       patient_name:   patient.name,

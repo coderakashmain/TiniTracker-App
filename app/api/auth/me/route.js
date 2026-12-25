@@ -1,15 +1,12 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Subscription } from '@/lib/db/models/index';
-import { toPublicHospital } from '@/lib/utils/hospital';
-import { getUserPermissions } from '@/lib/utils/rbac';
-import { daysBetween, hasLivePlan, todayStr } from '@/lib/utils/subscriptions';
+import { sessionUser } from '@/lib/services/sessionUser.service';
+import { daysBetween, todayStr } from '@/lib/utils/subscriptions';
 
 export async function GET(request) {
   const { user, errorResponse } = await withAuth(request);
   if (errorResponse) return errorResponse;
-
-  const permissions = await getUserPermissions(user);
 
   let subscription = null;
   if (user.hospital_id) {
@@ -40,22 +37,7 @@ export async function GET(request) {
   }
 
   return NextResponse.json({
-    user: {
-      id:                    user.id,
-      name:                  user.name,
-      email:                 user.email,
-      role:                  user.role,
-      hospital_id:           user.hospital_id,
-      hospital:              user.Hospital?.name,
-      hospital_name:         user.Hospital?.name,
-      hospital_address:      user.Hospital?.address,
-      hospital_phone:        user.Hospital?.phone,
-      Hospital:              toPublicHospital(user.Hospital),
-      force_password_change: user.force_password_change ?? false,
-      subscription,
-      subscription_expired:  !(await hasLivePlan(user.hospital_id)),
-      permissions,
-    }
+    user: { ...(await sessionUser(user)), subscription },
   });
 }
 

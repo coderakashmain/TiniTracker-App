@@ -53,8 +53,8 @@ function PregnantMotherIcon({ size = 15 }) {
 
 export default function RegisterPatientModal({ onClose, onSuccess, initialType }) {
   const { user } = useAuthStore();
-  const isDrPreg = user?.role === 'doctor_pregnancy';
-  const isDrImm  = user?.role === 'doctor_immunization';
+  const isDrPreg = user?.care_scope === 'pregnancy';
+  const isDrImm  = user?.care_scope === 'immunization';
 
   const defaultType = isDrPreg
     ? 'pregnant'

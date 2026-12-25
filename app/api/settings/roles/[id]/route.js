@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Role, RolePermission, User } from '@/lib/db/models/index';
-import { hasPermission, roleNameTaken } from '@/lib/utils/rbac';
+import { CARE_TYPES, canManageRole, careScope, hasPermission, isAdmin, roleCareType, roleNameTaken } from '@/lib/utils/rbac';
 import { nameProblem } from '@/lib/utils/patientRules';
 
 // PATCH /api/settings/roles/[id] — Update role metadata
@@ -23,7 +23,7 @@ export async function PATCH(request, { params }) {
       return NextResponse.json({ error: 'Role not found' }, { status: 404 });
     }
 
-    const { name, dept, description, color, bg, border } = await request.json();
+    const { name, dept, description, color, bg, border, care_type } = await request.json();
 
     if (name !== undefined && name !== role.name) {
       const problem = nameProblem(name, 'Role name', 100);
@@ -39,7 +39,29 @@ export async function PATCH(request, { params }) {
     if (bg) role.bg = bg;
     if (border) role.border = border;
 
+    const careType = care_type === undefined ? role.care_type : (care_type || null);
+    const careTypeChanged = careType !== roleCareType(role) && care_type !== undefined;
+    if (careTypeChanged) {
+      if (role.is_system) {
+        return NextResponse.json({ error: 'The patients of a default role cannot be changed' }, { status: 400 });
+      }
+      if (careType && !CARE_TYPES.includes(careType)) {
+        return NextResponse.json({ error: 'Choose which patients this role works with' }, { status: 400 });
+      }
+      const scope = await careScope(user);
+      const allowed = isAdmin(user)
+        || (role.key !== user.role && (!scope || careType === scope) && (await canManageRole(user, role.key)));
+      if (!allowed) return NextResponse.json({ error: 'You cannot change which patients this role works with. Ask an admin.' }, { status: 403 });
+      role.care_type = careType;
+    }
+
     await role.save();
+    if (careTypeChanged) {
+      // Start limited to the new department; "Access All Types" can still be ticked after.
+      const where = { hospital_id: user.hospital_id, role_key: role.key, permission_key: 'patients.view_all_types' };
+      const [record] = await RolePermission.findOrCreate({ where, defaults: { ...where, enabled: !careType } });
+      await record.update({ enabled: !careType });
+    }
 
     return NextResponse.json({ message: 'Role updated successfully', role });
   } catch (err) {

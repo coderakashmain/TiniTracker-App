@@ -4,6 +4,7 @@ import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { ProviderAdmin } from '@/lib/db/models/index';
 import { isEnvAdmin } from '@/lib/services/providerEnvAuth.service';
+import { passwordProblem } from '@/lib/utils/validation';
 
 // PATCH /api/provider/admins/[id] — update admin name, role, or reset password
 export async function PATCH(request, { params }) {
@@ -56,9 +57,8 @@ export async function PATCH(request, { params }) {
     }
 
     if (password) {
-      if (password.length < 8) {
-        return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
-      }
+      const weakPassword = passwordProblem(password);
+      if (weakPassword) return NextResponse.json({ error: weakPassword }, { status: 400 });
       targetAdmin.password_hash = await bcrypt.hash(password, 10);
       targetAdmin.token_version = (targetAdmin.token_version || 0) + 1; // ends their open sessions
     }

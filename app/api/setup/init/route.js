@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import { Hospital, User, Subscription, sequelize } from '@/lib/db/models/index';
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
+import { setSessionCookie, signUserToken } from '@/lib/utils/session';
+import { passwordProblem } from '@/lib/utils/validation';
 
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -55,8 +56,8 @@ export async function POST(request) {
     if (!admin_name)     return NextResponse.json({ error: 'Admin name is required' }, { status: 400 });
     if (!admin_email)    return NextResponse.json({ error: 'Admin email is required' }, { status: 400 });
     if (!admin_password) return NextResponse.json({ error: 'Admin password is required' }, { status: 400 });
-    if (admin_password.length < 8)
-      return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
+    const weakPassword = passwordProblem(admin_password);
+    if (weakPassword) return NextResponse.json({ error: weakPassword }, { status: 400 });
 
     const passwordHash = await bcrypt.hash(admin_password, 12);
     let createdHospital = null;
@@ -101,11 +102,7 @@ export async function POST(request) {
 
     console.log(`✅ Setup complete — Hospital: "${hospital_name}" | Admin: ${admin_email}`);
 
-    const token = jwt.sign(
-      { id: createdUser.id, type: 'user', role: createdUser.role, hospital_id: createdHospital.id },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
-    );
+    const token = signUserToken(createdUser);
 
     const res = NextResponse.json(
       {
@@ -128,13 +125,7 @@ export async function POST(request) {
       { status: 201 }
     );
 
-    res.cookies.set('tinitraker_token', token, {
-      path: '/',
-      maxAge: 30 * 24 * 60 * 60,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      httpOnly: true,
-    });
+    setSessionCookie(res, token);
 
     return res;
   } catch (err) {

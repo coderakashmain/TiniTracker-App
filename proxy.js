@@ -9,7 +9,7 @@
  *  1. Server-side page guards: unauthenticated visits to protected pages
  *     redirect to /login?next=<path> before HTML is served.
  *  2. Auth bypass pages (/login, /register, /setup): authenticated users
- *     are bounced straight to /dashboard (no login flash for signed-in users).
+ *     are bounced straight to the asked page or /dashboard (no login flash).
  *  3. Admin page guards (/hospitals, /staff, /settings, /activity): non-admins
  *     are redirected to /dashboard.
  *  4. Provider portal (/provider/dashboard): requires provider JWT.
@@ -26,6 +26,7 @@ import { jwtVerify } from 'jose';
 import { getRateLimitConfig, checkRateLimit } from './lib/middleware/rateLimiter';
 import { applyCorsHeaders, isOriginAllowed, isCsrfSafe } from './lib/utils/cors';
 import { getClientIp } from './lib/utils/clientIp';
+import { safeNextPath } from './lib/utils/nextPath';
 
 // ─── Route Classification ────────────────────────────────────────────────────
 
@@ -389,7 +390,8 @@ export async function proxy(request) {
   if (isAuthBypassPage) {
     const appPayload = await verifyAppToken(request);
     if (appPayload) {
-      return redirect(request, '/dashboard');
+      const target = new URL(safeNextPath(request.nextUrl.searchParams.get('next')), request.url);
+      return redirect(request, target.pathname, Object.fromEntries(target.searchParams));
     }
     return applySecurityHeaders(NextResponse.next());
   }
@@ -400,7 +402,7 @@ export async function proxy(request) {
 
     // Not logged in or invalid token → redirect to /login
     if (!appPayload) {
-      const res = redirect(request, '/login', { next: pathname });
+      const res = redirect(request, '/login', { next: pathname + request.nextUrl.search });
       // Clear stale cookie if present so browser state stays clean
       if (request.cookies.has('tinitraker_token')) {
         res.cookies.delete('tinitraker_token');

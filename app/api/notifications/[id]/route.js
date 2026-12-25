@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
+import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Notification, Patient } from '@/lib/db/models/index';
-import { isAdmin, isStaff, hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, inScope, isAdmin, isStaff } from '@/lib/utils/rbac';
+import { messagesInScope } from '@/lib/services/careScope.service';
 
 // GET /api/notifications/[id]
 export async function GET(request, { params }) {
@@ -14,10 +16,13 @@ export async function GET(request, { params }) {
 
   try {
     const { id } = await params;
-    const notification = await Notification.findByPk(id, {
+    const scope = await careScope(user);
+    const notification = await Notification.findOne({
+      where: { id, [Op.and]: messagesInScope(scope) },
       include: [{ model: Patient, where: { hospital_id: user.hospital_id }, required: true }],
     });
-    if (!notification) return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
+    if (!notification || !inScope(scope, notification.Patient.patient_type))
+      return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
     return NextResponse.json(notification);
   } catch (err) {
     return NextResponse.json({ error: 'Failed to fetch notification' }, { status: 500 });

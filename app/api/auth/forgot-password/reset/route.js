@@ -6,6 +6,8 @@ import { verifyOtp, deleteOtp } from '@/lib/otpStore';
 import { isAdmin } from '@/lib/utils/rbac';
 import { hasLivePlan } from '@/lib/utils/subscriptions';
 import { signUserToken, setSessionCookie } from '@/lib/utils/session';
+import { sessionUser } from '@/lib/services/sessionUser.service';
+import { passwordProblem } from '@/lib/utils/validation';
 
 // POST /api/auth/forgot-password/reset
 // Body: { email, otp, new_password }
@@ -24,9 +26,9 @@ export async function POST(request) {
     if (!new_password) {
       return NextResponse.json({ error: 'New password is required.' }, { status: 400 });
     }
-    if (new_password.length < 8) {
-      return NextResponse.json({ error: 'Password must be at least 8 characters.' }, { status: 400 });
-    }
+    // Checked before the code, which works only once.
+    const problem = passwordProblem(new_password);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     const normalizedEmail = email.trim().toLowerCase();
 
@@ -89,21 +91,11 @@ export async function POST(request) {
     }
     const token = signUserToken(user);
 
-    const userData = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      hospital_id: user.hospital_id,
-      hospital_name: user.Hospital?.name || null,
-      force_password_change: false,
-    };
-
     const res = NextResponse.json({
       success: true,
       message: 'Password reset successfully. You are now logged in.',
       token,
-      user: userData,
+      user: await sessionUser(user),
     });
 
     setSessionCookie(res, token);

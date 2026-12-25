@@ -7,6 +7,7 @@ import { useUiStore } from '@/store/uiStore';
 import Sidebar from '@/components/Sidebar';
 import Topbar from '@/components/Topbar';
 import RegisterPatientModal from '@/components/RegisterPatientModal';
+import { currentPath, withNext } from '@/lib/utils/nextPath';
 
 // Loaded only when needed: it brings the settings styles with it.
 const PlanEndedScreen = dynamic(() => import('@/components/PlanEndedScreen'));
@@ -26,7 +27,7 @@ const SETTINGS_ROUTES = ['/hospitals', '/staff', '/settings'];
 const BYPASS_ROUTES = ['/login', '/register', '/setup', '/change-password', '/provider'];
 
 export default function AppLayout({ children }) {
-  const { isAuthenticated, user, refreshUser, logout, isHydrated, sessionChecked } = useAuthStore();
+  const { isAuthenticated, user, refreshUser, logout, isHydrated, sessionChecked, sessionEnded } = useAuthStore();
   const registerPatientOpen = useUiStore((s) => s.registerPatientOpen);
   const registerPatientType = useUiStore((s) => s.registerPatientType);
   const closeRegisterPatient = useUiStore((s) => s.closeRegisterPatient);
@@ -69,15 +70,15 @@ export default function AppLayout({ children }) {
   // is no valid session.
   useEffect(() => {
     if (!isBypass && isHydrated && sessionChecked && !isAuthenticated) {
-      router.replace('/login');
+      router.replace(sessionEnded ? withNext('/login', currentPath()) : '/login');
     }
-  }, [isBypass, isHydrated, sessionChecked, isAuthenticated, router]);
+  }, [isBypass, isHydrated, sessionChecked, isAuthenticated, sessionEnded, router]);
 
   // A temporary password has to be replaced before anything else opens.
   const mustChangePassword = Boolean(user?.force_password_change);
   useEffect(() => {
     if (!isBypass && isHydrated && sessionChecked && isAuthenticated && mustChangePassword) {
-      router.replace('/change-password');
+      router.replace(withNext('/change-password', currentPath()));
     }
   }, [isBypass, isHydrated, sessionChecked, isAuthenticated, mustChangePassword, router]);
 

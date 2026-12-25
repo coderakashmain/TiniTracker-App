@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { KeyRound, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+import { safeNextPath } from '@/lib/utils/nextPath';
 import PasswordStrengthMeter, { evaluatePassword } from '@/components/PasswordStrengthMeter';
 
 export default function ChangePasswordPage() {
@@ -52,7 +53,8 @@ export default function ChangePasswordPage() {
       }
 
       setSuccess(true);
-      setTimeout(() => router.push('/dashboard'), 1800);
+      const next = new URLSearchParams(window.location.search).get('next');
+      setTimeout(() => router.push(safeNextPath(next)), 1800);
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to change password');
     } finally {

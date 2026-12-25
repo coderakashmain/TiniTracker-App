@@ -5,7 +5,7 @@ import { Hospital, User, Patient, Subscription, sequelize } from '@/lib/db/model
 import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js';
 import { getDefaultTrialDays } from '@/lib/services/platformSettings.service';
 import { normalizePlanKey, normalizeBillingCycle, CYCLE_DAYS, PLAN_KEYS } from '@/lib/utils/plans';
-import { emailProblem, handleApiError, hospitalDetailsProblem } from '@/lib/utils/validation';
+import { emailProblem, handleApiError, hospitalDetailsProblem, passwordProblem } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
@@ -103,10 +103,9 @@ export async function POST(request) {
       return NextResponse.json({ error: 'hospital_name, admin_name, admin_email, admin_password are required' }, { status: 400 });
     const problem = hospitalDetailsProblem({ name: hospital_name, phone })
       || nameProblem(admin_name, 'Admin name', 100)
-      || emailProblem(admin_email);
+      || emailProblem(admin_email)
+      || passwordProblem(admin_password);
     if (problem) return NextResponse.json({ error: problem }, { status: 400 });
-    if (admin_password.length < 8)
-      return NextResponse.json({ error: 'Admin password must be at least 8 characters' }, { status: 400 });
     if (!PLAN_KEYS.includes(plan))
       return NextResponse.json({ error: `Invalid plan. Use: ${PLAN_KEYS.join(', ')}` }, { status: 400 });
 

@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { User } from '@/lib/db/models/index';
 import { signUserToken, setSessionCookie } from '@/lib/utils/session';
+import { passwordProblem } from '@/lib/utils/validation';
 
 // POST /api/auth/change-password
 // Body: { current_password, new_password }
@@ -17,8 +18,8 @@ export async function POST(request) {
     if (!current_password || !new_password)
       return NextResponse.json({ error: 'current_password and new_password are required' }, { status: 400 });
 
-    if (new_password.length < 8)
-      return NextResponse.json({ error: 'New password must be at least 8 characters' }, { status: 400 });
+    const problem = passwordProblem(new_password);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     const user = await User.findByPk(authUser.id);
     if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });

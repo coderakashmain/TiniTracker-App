@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { sequelize, Patient, Hospital, TransferRequest } from '@/lib/db/models/index';
-import { canAccessPatient, canAccessPatientAsync, hasPermission } from '@/lib/utils/rbac';
+import { canAccessPatientAsync, careScope, hasPermission, inScope } from '@/lib/utils/rbac';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { normalizeWhatsappNumber, WHATSAPP_NUMBER_HINT } from '@/lib/utils/phone';
 import { planLimitProblem } from '@/lib/utils/subscriptions';
@@ -61,7 +61,7 @@ export async function GET(request) {
           raw: true,
         })
       : [];
-    const seeAllTypes = await hasPermission(user, 'patients.view_all_types');
+    const scope = await careScope(user);
 
     return NextResponse.json({
       incoming: incoming.map((r) => ({
@@ -73,7 +73,7 @@ export async function GET(request) {
         patient_type:      r.patient_type,
         createdAt:         r.createdAt,
         matches: ours
-          .filter((p) => p.whatsapp_number === r.whatsapp_number && (seeAllTypes || canAccessPatient(user, p.patient_type)))
+          .filter((p) => p.whatsapp_number === r.whatsapp_number && inScope(scope, p.patient_type))
           .map(({ id, name, patient_type, child_name, status }) => ({ id, name, patient_type, child_name, status })),
       })),
       // Never say which hospital has the patient; an approved one is ours now.

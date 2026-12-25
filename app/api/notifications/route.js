@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { Op, literal } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Notification, Patient, PatientStage, StageTemplate } from '@/lib/db/models/index';
-import { doctorTypeFilter, doctorStageType, hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, scopePatientTypes } from '@/lib/utils/rbac';
+import { messagesInScope } from '@/lib/services/careScope.service';
 import { parsePagination } from '@/lib/utils/validation';
 import { addDaysToDateOnly, dayStart, todayDateOnly } from '@/lib/utils/dates';
 
@@ -25,12 +26,14 @@ export async function GET(request) {
     // The CSV export reads everything in one go; the screen reads small pages.
     const { page, limit, offset } = parsePagination(searchParams, 10, searchParams.get('export') === '1' ? EXPORT_MAX_ROWS : 100);
 
-    const baseWhere = {};
+    // Doctors only see messages about their own department's patients and visits.
+    const doctorStage = await careScope(user);
+    const doctorTypes = scopePatientTypes(doctorStage);
+
+    const baseWhere = { [Op.and]: messagesInScope(doctorStage) };
     if (type) baseWhere.type = type;
 
     const patientWhere = { hospital_id: user.hospital_id };
-    // Doctors only see notifications for their patient type
-    const doctorTypes = doctorTypeFilter(user);
     if (doctorTypes) patientWhere.patient_type = { [Op.in]: doctorTypes };
     if (search && search.trim()) {
       const q = `%${search.trim()}%`;
@@ -38,41 +41,6 @@ export async function GET(request) {
         { name:            { [Op.like]: q } },
         { child_name:      { [Op.like]: q } },
         { whatsapp_number: { [Op.like]: q } }
-      ];
-    }
-
-    // Role-based notification stage-type scoping:
-    // Pregnancy doctor only sees pregnancy checkup notifications.
-    // Immunization doctor only sees immunization checkup notifications.
-    const doctorStage = doctorStageType(user);
-    if (doctorStage === 'pregnancy') {
-      baseWhere[Op.and] = [
-        literal(`(
-          \`Notification\`.\`patient_stage_id\` IN (
-            SELECT ps.id FROM patient_stages ps
-            JOIN stage_templates st ON ps.stage_template_id = st.id
-            WHERE st.type = 'pregnancy'
-          )
-          OR (
-            \`Notification\`.\`patient_stage_id\` IS NULL
-            AND \`Notification\`.\`type\` IN ('edd_updated', 'delivery_recorded', 'manual')
-          )
-        )`)
-      ];
-    } else if (doctorStage === 'immunization') {
-      baseWhere[Op.and] = [
-        literal(`(
-          \`Notification\`.\`patient_stage_id\` IN (
-            SELECT ps.id FROM patient_stages ps
-            JOIN stage_templates st ON ps.stage_template_id = st.id
-            WHERE st.type = 'immunization'
-          )
-          OR (
-            \`Notification\`.\`patient_stage_id\` IS NULL
-            AND \`Notification\`.\`type\` IN ('delivery_recorded', 'manual')
-          )
-        )`),
-        { type: { [Op.ne]: 'edd_updated' } }
       ];
     }
 

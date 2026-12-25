@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate } from '@/lib/db/models/index';
-import { doctorTypeFilter, doctorStageType, hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, scopePatientTypes } from '@/lib/utils/rbac';
 import { addDaysToDateOnly, dayEnd, dayStart, todayDateOnly } from '@/lib/utils/dates';
 
 const weekday = (date, style) => new Date(`${date}T00:00:00Z`)
@@ -29,13 +29,12 @@ export async function GET(request) {
     const weekEndStr   = addDaysToDateOnly(weekStartStr, 6);
 
     // Patient-level filter. Deactivated patients are out of every number here.
-    const seeAllTypes  = await hasPermission(user, 'patients.view_all_types');
-    const doctorTypes  = seeAllTypes ? null : doctorTypeFilter(user);
+    const stageType    = await careScope(user);
+    const doctorTypes  = scopePatientTypes(stageType);
     const patientWhere = { hospital_id: hospitalId, status: 'active' };
     if (doctorTypes) patientWhere.patient_type = { [Op.in]: doctorTypes };
 
     // Stage-level filter — ensures stage counts respect the doctor's phase
-    const stageType     = seeAllTypes ? null : doctorStageType(user);
     const tplWhere      = stageType ? { type: stageType } : null;
     const tplInclude    = tplWhere
       ? [{ model: StageTemplate, as: 'template', required: true, where: tplWhere }]
@@ -47,7 +46,7 @@ export async function GET(request) {
       return { [Op.in]: allowed.length ? allowed : [] };
     };
 
-    const activePatientWhere = user.role === 'doctor_pregnancy'
+    const activePatientWhere = stageType === 'pregnancy'
       ? { hospital_id: hospitalId, patient_type: 'pregnant', status: 'active' }
       : patientWhere;
 

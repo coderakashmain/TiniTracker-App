@@ -4,7 +4,7 @@ import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { sequelize, AppNotificationRead, User, Hospital } from '@/lib/db/models/index';
 import { isValidHospitalRole } from '@/lib/utils/rbac';
-import { emailProblem, handleApiError } from '@/lib/utils/validation';
+import { emailProblem, handleApiError, passwordProblem } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
 
 /**
@@ -57,9 +57,8 @@ export async function PATCH(request, { params }) {
     if (force_password_change !== undefined) updates.force_password_change = Boolean(force_password_change);
 
     if (new_password) {
-      if (new_password.length < 8) {
-        return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
-      }
+      const weakPassword = passwordProblem(new_password);
+      if (weakPassword) return NextResponse.json({ error: weakPassword }, { status: 400 });
       updates.password_hash = await bcrypt.hash(new_password, 10);
       updates.token_version = user.token_version + 1; // ends their open sessions
       // Ask them to change it after a reset unless the admin chose not to.

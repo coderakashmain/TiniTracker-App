@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
+import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Notification, Patient, PatientStage, Hospital } from '@/lib/db/models/index';
 import { resendNotification } from '@/lib/services/whatsapp.service';
-import { hasPermission } from '@/lib/utils/rbac';
+import { careScope, hasPermission, inScope } from '@/lib/utils/rbac';
+import { messagesInScope } from '@/lib/services/careScope.service';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 
 /**
@@ -57,7 +59,9 @@ export async function POST(request, { params }) {
 
   try {
     const { id } = await params;
-    const notification = await Notification.findByPk(id, {
+    const scope = await careScope(user);
+    const notification = await Notification.findOne({
+      where: { id, [Op.and]: messagesInScope(scope) },
       include: [
         {
           model: Patient,
@@ -68,7 +72,8 @@ export async function POST(request, { params }) {
         { model: PatientStage },
       ],
     });
-    if (!notification) return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
+    if (!notification || !inScope(scope, notification.Patient.patient_type))
+      return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
 
     const patient = notification.Patient;
     const outdated = outdatedReason(notification, patient, notification.PatientStage);
