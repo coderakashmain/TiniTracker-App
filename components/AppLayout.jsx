@@ -1,12 +1,15 @@
 'use client';
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
 import { useUiStore } from '@/store/uiStore';
 import Sidebar from '@/components/Sidebar';
 import Topbar from '@/components/Topbar';
 import RegisterPatientModal from '@/components/RegisterPatientModal';
-import SubscriptionTab from '@/components/settings/SubscriptionTab';
+
+// Loaded only when needed: it brings the settings styles with it.
+const PlanEndedScreen = dynamic(() => import('@/components/PlanEndedScreen'));
 
 const PAGE_TITLES = {
   '/dashboard':     'Dashboard',
@@ -144,28 +147,7 @@ export default function AppLayout({ children }) {
 
   // The plan has ended: the admin can ask for a renewal, others can only wait.
   if (user?.subscription_expired) {
-    return (
-      <div className="settings-v2" style={{ minHeight: '100vh', padding: '1.5rem 1rem' }}>
-        <div style={{ maxWidth: 1100, margin: '0 auto' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-            <div>
-              <h1 style={{ fontSize: '1.25rem', fontWeight: 700, margin: 0, color: 'var(--s-ink)' }}>Your plan has ended</h1>
-              <p style={{ margin: '0.3rem 0 0', fontSize: '0.9rem', color: 'var(--s-ink-2)' }}>
-                Your patient records are safe.{' '}
-                {user.role === 'admin'
-                  ? 'Choose a plan below to ask for a renewal; everything opens again once it is approved.'
-                  : 'Please ask your hospital admin to renew the plan.'}
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button type="button" className="btn btn-outline" onClick={refreshUser}>Check again</button>
-              <button type="button" className="btn btn-outline" onClick={logout}>Log out</button>
-            </div>
-          </div>
-          {user.role === 'admin' && <SubscriptionTab />}
-        </div>
-      </div>
-    );
+    return <PlanEndedScreen isAdmin={user.role === 'admin'} onRetry={refreshUser} onLogout={logout} />;
   }
 
   const title = PAGE_TITLES[pathname] ||

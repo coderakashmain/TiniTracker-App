@@ -1578,7 +1578,7 @@ export default function PatientDetail() {
                 }
                 if (evt.event_type === 'edd_updated')       description = `${fmt(data.old_edd)} → ${fmt(data.new_edd)}${data.source ? ` (${data.source})` : ''}`;
                 if (evt.event_type === 'delivery_recorded') description = `${data.child_name || 'Baby'} · DOB ${fmt(data.child_dob)}`;
-                if (evt.event_type === 'hospital_transferred') description = `From hospital #${data.from_hospital_id} → #${data.to_hospital_id}`;
+                if (evt.event_type === 'hospital_transferred') description = `From ${data.from_hospital_name || `hospital #${data.from_hospital_id}`} → ${data.to_hospital_name || `#${data.to_hospital_id}`}`;
                 if (evt.event_type === 'patient_edited')    description = data.fields_changed?.length ? `Fields updated: ${data.fields_changed.join(', ')}` : '';
 
                 return (

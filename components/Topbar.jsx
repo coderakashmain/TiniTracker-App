@@ -9,7 +9,7 @@ import { useUiStore } from '@/store/uiStore';
 import {
   Bell, Menu, Sun, Moon, Search, X, Baby,
   Calendar, AlertTriangle, CheckCircle, Users, Send,
-  ClipboardList, UserPlus, Home, Building2,
+  ArrowRightLeft, ClipboardList, UserPlus, Home, Building2,
   Users2, ArrowRight, Syringe, HeartPulse, Zap,
   Settings, ShieldCheck, MapPin
 } from 'lucide-react';
@@ -34,6 +34,8 @@ function EventIcon({ type, size = 15 }) {
     edd_updated:        Calendar,
     batch_run:          Send,
     patient_edited:     ClipboardList,
+    transfer_requested: ArrowRightLeft,
+    transfer_answered:  ArrowRightLeft,
   };
   const Icon = map[type] || Bell;
   return <Icon size={size} />;
@@ -475,7 +477,13 @@ function BellDropdown({ onClose }) {
             <div
               key={n.id}
               className={`bell-dropdown-item${n.is_read ? '' : ' unread'}`}
-              onClick={() => !n.is_read && markOneRead(n.id)}
+              onClick={() => {
+                if (!n.is_read) markOneRead(n.id);
+                if (n.event_type === 'transfer_requested' || n.event_type === 'transfer_answered') {
+                  router.push('/patients');
+                  onClose();
+                }
+              }}
             >
               <div className={`bell-item-icon-wrap event-${n.event_type}`}>
                 <EventIcon type={n.event_type} size={14} />

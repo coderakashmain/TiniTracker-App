@@ -1,6 +1,5 @@
 'use client';
-import { useState, useMemo, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useMemo } from 'react';
 import Link from 'next/link';
 import {
   X,
@@ -23,6 +22,12 @@ import {
 import api from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 
+
+const TYPE_LABEL = {
+  pregnant: 'Pregnancy',
+  immunization: 'Child immunization',
+  both: 'Pregnancy + immunization',
+};
 
 function WhatsAppIcon({ size = 16 }) {
   return (
@@ -77,15 +82,14 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
 
   const [now] = useState(() => Date.now());
   const [loading, setLoading]           = useState(false);
-  const [transferring, setTransferring] = useState(false);
+  const [asking, setAsking]             = useState(false);
   const [error, setError]               = useState('');
-  // Collision state
-  const [sameHospitalPatient,  setSameHospitalPatient]  = useState(null); // { id, name, patient_type, status }
-  const [crossHospitalPatient, setCrossHospitalPatient] = useState(null); // full preview with stage_summary
-
+  // The number already belongs to someone: { where: 'here'|'elsewhere'|'asked', patients }
+  const [numberUsed, setNumberUsed]     = useState(null);
 
   function set(k, v) {
     setForm((f) => ({ ...f, [k]: v }));
+    if (k === 'whatsapp_number') setNumberUsed(null);
   }
 
   // Strip non-digits, take last 10, prepend +91
@@ -139,8 +143,8 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
     };
   }, [form.edd_source, form.lmp_date, form.edd, usEdd, now]);
 
-  async function handleSubmit(e) {
-    e.preventDefault();
+  async function handleSubmit(e, allowSameNumber = false) {
+    e?.preventDefault();
     setError('');
 
     const payload = {
@@ -148,6 +152,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
       whatsapp_number: normalizePhone(form.whatsapp_number),
       patient_type: activeType,
     };
+    if (allowSameNumber) payload.allow_same_number = true;
     if (form.age) payload.age = parseInt(form.age, 10);
     if (form.address) payload.address = form.address;
     if (form.notes) payload.notes = form.notes;
@@ -194,8 +199,7 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
     }
 
     setLoading(true);
-    setSameHospitalPatient(null);
-    setCrossHospitalPatient(null);
+    setNumberUsed(null);
     try {
       await api.post('/patients', payload);
       onSuccess();
@@ -203,14 +207,12 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
       const apiErr = err.response?.data?.error;
 
       if (apiErr === 'patient_exists_here') {
-        // Already at this hospital — show a link to their profile
-        setSameHospitalPatient(err.response.data.patient);
+        setNumberUsed({ where: 'here', patients: err.response.data.patients || [] });
         return;
       }
 
       if (apiErr === 'patient_exists_elsewhere') {
-        // At another hospital — show full preview + transfer prompt
-        setCrossHospitalPatient(err.response.data.patient);
+        setNumberUsed({ where: 'elsewhere' });
         return;
       }
 
@@ -220,170 +222,26 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
     }
   }
 
-  async function handleTransfer() {
-    if (!crossHospitalPatient) return;
-    setTransferring(true);
+  // Ask the hospital that has this number to hand the patient over.
+  async function handleAskTransfer() {
+    setAsking(true);
+    setError('');
     try {
-      await api.post(`/patients/${crossHospitalPatient.id}/transfer`, {
-        confirm: true,
-        whatsapp_number: crossHospitalPatient.whatsapp_number,
+      await api.post('/patients/transfers', {
+        whatsapp_number: normalizePhone(form.whatsapp_number),
+        patient_name: form.name.trim(),
+        patient_type: activeType,
       });
-      onSuccess();
+      setNumberUsed({ where: 'asked' });
+      window.dispatchEvent(new Event('transfer-requested'));
     } catch (err) {
-      setError(err.response?.data?.error || 'Transfer failed');
+      setError(err.response?.data?.error || 'Could not send the transfer request');
     } finally {
-      setTransferring(false);
+      setAsking(false);
     }
   }
 
-
-  // Portal target — only available on client
-  const [portalRoot, setPortalRoot] = useState(null);
-  useEffect(() => { setPortalRoot(document.body); }, []);
-
   return (
-    <>
-      {/* ── Cross-hospital confirmation popup — portalled into body ── */}
-      {crossHospitalPatient && portalRoot && createPortal(
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 99999,
-          background: 'rgba(2,6,23,0.75)', backdropFilter: 'blur(5px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: '1rem',
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: '20px', width: '100%', maxWidth: '420px',
-            boxShadow: '0 32px 80px rgba(0,0,0,0.35)',
-            overflow: 'hidden', animation: 'fadeSlideUp 0.22s ease',
-          }}>
-            {/* Popup header */}
-            <div style={{
-              background: 'linear-gradient(135deg,#0ea5e9,#6366f1)',
-              padding: '1.25rem 1.4rem',
-              display: 'flex', alignItems: 'flex-start', gap: '0.75rem',
-            }}>
-              <div style={{
-                width: 40, height: 40, borderRadius: '50%',
-                background: 'rgba(255,255,255,0.2)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-              }}>
-                <ArrowRightLeft size={20} color="#fff" />
-              </div>
-              <div>
-                <div style={{ fontWeight: 800, fontSize: '1rem', color: '#fff' }}>Patient Found in TiniTraker</div>
-                <div style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.8)', marginTop: '0.15rem' }}>
-                  This person is registered at another hospital
-                </div>
-              </div>
-            </div>
-
-            {/* Patient info card */}
-            <div style={{ padding: '1.2rem 1.4rem' }}>
-              <div style={{
-                background: '#f8fafc', borderRadius: '12px', padding: '0.9rem 1rem',
-                border: '1px solid #e2e8f0', marginBottom: '1rem',
-              }}>
-                <div style={{ fontWeight: 700, fontSize: '1rem', color: '#0f172a', marginBottom: '0.4rem' }}>
-                  {crossHospitalPatient.name}
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.7rem' }}>
-                  <span style={{
-                    background: '#e0f2fe', color: '#0369a1',
-                    padding: '0.15rem 0.55rem', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 600,
-                  }}>
-                    {crossHospitalPatient.patient_type?.replace('_', ' ')}
-                  </span>
-                  {crossHospitalPatient.age && (
-                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Age {crossHospitalPatient.age}</span>
-                  )}
-                  {crossHospitalPatient.address && (
-                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>📍 {crossHospitalPatient.address}</span>
-                  )}
-                </div>
-
-                {crossHospitalPatient.stage_summary && (() => {
-                  const s = crossHospitalPatient.stage_summary;
-                  return (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                      {/* Progress */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                        <div style={{ flex: 1, height: 7, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
-                          <div style={{
-                            width: `${s.progress_pct}%`, height: '100%',
-                            background: 'linear-gradient(90deg,#10b981,#059669)', borderRadius: 999,
-                            transition: 'width 0.5s ease',
-                          }} />
-                        </div>
-                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#10b981', minWidth: 32 }}>{s.progress_pct}%</span>
-                      </div>
-                      {/* Stats */}
-                      <div style={{ display: 'flex', gap: '0.9rem', fontSize: '0.76rem', color: '#64748b' }}>
-                        <span>✅ {s.visited} visited</span>
-                        <span>⏳ {s.upcoming} upcoming</span>
-                        <span>⏭ {s.skipped} skipped</span>
-                      </div>
-                      {/* Last / next */}
-                      {s.last_visited?.name && (
-                        <div style={{ fontSize: '0.74rem', color: '#475569' }}>
-                          Last: <strong>{s.last_visited.name}</strong>
-                          {s.last_visited.date && ` · ${new Date(s.last_visited.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`}
-                        </div>
-                      )}
-                      {s.next_upcoming?.name && (
-                        <div style={{ fontSize: '0.74rem', color: '#0369a1' }}>
-                          Next up: <strong>{s.next_upcoming.name}</strong>
-                          {s.next_upcoming.date && ` · ${new Date(s.next_upcoming.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-
-              <p style={{ fontSize: '0.82rem', color: '#475569', marginBottom: '1.1rem', lineHeight: 1.5 }}>
-                Is this the same patient? Clicking <strong>&quot;Yes, bring patient&quot;</strong> will transfer all their past stages, visits and history to your hospital.
-              </p>
-
-              {/* Actions */}
-              <div style={{ display: 'flex', gap: '0.65rem' }}>
-                <button
-                  type="button"
-                  disabled={transferring}
-                  onClick={handleTransfer}
-                  style={{
-                    flex: 1, padding: '0.7rem 1rem', borderRadius: '11px',
-                    fontWeight: 700, fontSize: '0.88rem', border: 'none',
-                    background: transferring ? '#a5b4fc' : 'linear-gradient(135deg,#6366f1,#8b5cf6)',
-                    color: '#fff', cursor: transferring ? 'not-allowed' : 'pointer',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem',
-                  }}
-                >
-                  {transferring ? (
-                    <><span className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} /> Transferring…</>
-                  ) : (
-                    <><CheckCircle size={15} /> Yes, bring patient</>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  disabled={transferring}
-                  onClick={() => setCrossHospitalPatient(null)}
-                  style={{
-                    flex: 1, padding: '0.7rem 1rem', borderRadius: '11px',
-                    fontWeight: 600, fontSize: '0.88rem',
-                    background: '#f1f5f9', color: '#475569',
-                    border: '1px solid #e2e8f0', cursor: 'pointer',
-                  }}
-                >
-                  No, go back
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>,
-        portalRoot
-      )}
-
     <div className="rpm-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="rpm-card">
         {/* Header */}
@@ -419,25 +277,55 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
           {error && <div className="rpm-error-banner">{error}</div>}
 
 
-          {/* ── Same-hospital collision: inline banner ── */}
-          {sameHospitalPatient && (
-            <div className="rpm-dup-banner">
+          {/* ── The number is already used ── */}
+          {numberUsed && (
+            <div className="rpm-dup-banner" role="alert">
               <div className="rpm-dup-head">
-                <AlertTriangle size={16} /> Already registered at your hospital
+                {numberUsed.where === 'asked' ? <CheckCircle size={16} /> : <AlertTriangle size={16} />}
+                {numberUsed.where === 'here' && 'This number is already used at your hospital'}
+                {numberUsed.where === 'elsewhere' && 'This number is registered at another hospital'}
+                {numberUsed.where === 'asked' && 'Transfer request sent'}
               </div>
               <div className="rpm-dup-text">
-                <strong>{sameHospitalPatient.name}</strong> ({sameHospitalPatient.patient_type?.replace('_', ' ')}) is already in your patient list.
+                {numberUsed.where === 'here' && (
+                  <>
+                    {numberUsed.patients.map((p) => (
+                      <div key={p.id}>
+                        <Link href={`/patients/${p.id}`} onClick={onClose} className="rpm-dup-link">
+                          {p.name}{p.child_name ? ` (child: ${p.child_name})` : ''} · {TYPE_LABEL[p.patient_type]} →
+                        </Link>
+                      </div>
+                    ))}
+                    Same person? Open the profile{numberUsed.patients.length ? ' above' : ''}. If this is someone else on the
+                    same phone, or a new pregnancy, register them as a new patient.
+                  </>
+                )}
+                {numberUsed.where === 'elsewhere' && (
+                  <>
+                    Same patient? Ask that hospital to transfer them with all their visits. They have to approve it first.
+                    If this is someone else, register them as a new patient.
+                  </>
+                )}
+                {numberUsed.where === 'asked' && (
+                  <>You will see the answer in the notifications and on the Patients page. You don&apos;t need to register them now.</>
+                )}
               </div>
-              <Link
-                href={`/patients/${sameHospitalPatient.id}`}
-                onClick={onClose}
-                className="rpm-dup-link"
-              >
-                View Patient Profile →
-              </Link>
+              {numberUsed.where === 'asked' ? (
+                <button type="button" className="rpm-btn-cancel" onClick={onClose}>Close</button>
+              ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  {numberUsed.where === 'elsewhere' && (
+                    <button type="button" className="rpm-btn-submit" disabled={asking || loading} onClick={handleAskTransfer}>
+                      <ArrowRightLeft size={14} /> {asking ? 'Sending…' : 'Ask for transfer'}
+                    </button>
+                  )}
+                  <button type="button" className="rpm-btn-cancel" disabled={asking || loading} onClick={() => handleSubmit(null, true)}>
+                    Register as a new patient
+                  </button>
+                </div>
+              )}
             </div>
           )}
-
 
           {/* Patient Type Segmented Toggle */}
           <div
@@ -823,6 +711,5 @@ export default function RegisterPatientModal({ onClose, onSuccess, initialType }
         </form>
       </div>
     </div>
-    </>
   );
 }

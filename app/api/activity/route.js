@@ -270,7 +270,7 @@ export async function GET(request) {
         return `Patient details updated: ${fields}${d.reason ? ` — "${d.reason}"` : ''}`;
       }
       if (h.event_type === 'hospital_transferred') {
-        return `Patient transferred from hospital #${d.from_hospital_id} to #${d.to_hospital_id}`;
+        return `Patient transferred from ${d.from_hospital_name || `hospital #${d.from_hospital_id}`} to ${d.to_hospital_name || `#${d.to_hospital_id}`}`;
       }
       return h.event_type;
     };

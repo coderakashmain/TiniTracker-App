@@ -17421,3 +17421,45 @@ select.rpm-input::-ms-expand {
     scroll-behavior: auto !important;
   }
 }
+
+/* ── Patient transfer requests (Patients page) ─────────────────── */
+.transfer-box {
+  border: 1px solid var(--ttd-line-strong, #dbe4e1);
+  border-radius: 14px;
+  background: var(--ttd-surface, #fff);
+  color: var(--ttd-ink, #12201c);
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
+.transfer-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.35rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+.transfer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--ttd-line, #e8eeec);
+}
+.transfer-text { flex: 1 1 260px; font-size: 0.8125rem; line-height: 1.5; }
+.transfer-sub { color: var(--ttd-muted, #64748b); font-size: 0.765rem; }
+.transfer-sub a { text-decoration: underline; }
+.transfer-actions { display: flex; gap: 0.5rem; align-items: center; }
+.transfer-select {
+  display: block;
+  margin-top: 0.4rem;
+  max-width: 100%;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--ttd-line-strong, #dbe4e1);
+  border-radius: 8px;
+  background: var(--ttd-surface, #fff);
+  color: inherit;
+  font: inherit;
+}

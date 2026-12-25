@@ -147,9 +147,6 @@ export async function PATCH(request, { params }) {
   } catch (err) {
     if (err.status) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('PATCH patient error:', err);
-    if (err.name === 'SequelizeUniqueConstraintError') {
-      return NextResponse.json({ error: 'WhatsApp number already in use by another patient' }, { status: 409 });
-    }
     return NextResponse.json({ error: 'Failed to update patient' }, { status: 500 });
   }
 }

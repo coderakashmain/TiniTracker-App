@@ -253,10 +253,27 @@ async function run() {
       'ALTER TABLE patient_stages ADD UNIQUE INDEX patient_stage_unique (patient_id, stage_template_id);'
     );
 
+    // ── patients.whatsapp_number: one phone can belong to several patients ────
+    console.log('--- patients.whatsapp_number not unique ---');
+    if (await tableExists(conn, 'patients')) {
+      await addIndexIfMissing(
+        conn, 'patients', 'patients_whatsapp_idx',
+        'ALTER TABLE patients ADD INDEX patients_whatsapp_idx (whatsapp_number);'
+      );
+      const [unique] = await conn.query(
+        "SHOW INDEX FROM patients WHERE Column_name = 'whatsapp_number' AND Non_unique = 0;"
+      );
+      for (const { Key_name: name } of unique) {
+        await conn.query(`ALTER TABLE patients DROP INDEX \`${name}\`;`);
+        console.log(`  ✅ Dropped unique index ${name}`);
+      }
+      if (!unique.length) console.log('  ⏭  no unique index');
+    }
+
     // ── Phase 4: app_notifications.event_type ENUM ────────────────────────────
     console.log('--- app_notifications.event_type ENUM ---');
     await conn.query(
-      "ALTER TABLE app_notifications MODIFY COLUMN event_type ENUM('patient_registered','visit_marked','stage_skipped','stage_rescheduled','delivery_recorded','edd_updated','batch_run','patient_edited','platform_announcement','subscription_upgraded','subscription_rejected') NOT NULL;"
+      "ALTER TABLE app_notifications MODIFY COLUMN event_type ENUM('patient_registered','visit_marked','stage_skipped','stage_rescheduled','delivery_recorded','edd_updated','batch_run','patient_edited','platform_announcement','subscription_upgraded','subscription_rejected','transfer_requested','transfer_answered') NOT NULL;"
     ).catch(e => console.log('  ⚠️ ', e.message));
 
     // ── Phase 4: notifications actor attribution ──────────────────────────────

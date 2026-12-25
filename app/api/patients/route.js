@@ -2,9 +2,9 @@ import { NextResponse } from 'next/server';
 import { Op, literal } from 'sequelize';
 import { addDays } from 'date-fns';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { Patient, PatientStage, StageTemplate } from '@/lib/db/models/index';
+import { sequelize, Hospital, Patient } from '@/lib/db/models/index';
 import { generateStages } from '@/lib/services/stage.service';
-import { doctorTypeFilter, doctorStageType, isAdmin, isStaff, hasPermission } from '@/lib/utils/rbac';
+import { doctorTypeFilter, doctorStageType, canAccessPatient, hasPermission } from '@/lib/utils/rbac';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { normalizeWhatsappNumber } from '@/lib/utils/phone';
 import { parsePagination } from '@/lib/utils/validation';
@@ -176,7 +176,7 @@ export async function POST(request) {
     const {
       whatsapp_number, name, age, address, patient_type,
       lmp_date, edd, edd_source, ultrasound_scan_date,
-      child_dob, child_name, child_gender, notes
+      child_dob, child_name, child_gender, notes, allow_same_number
     } = await request.json();
 
     if (!whatsapp_number || !name || !patient_type)
@@ -193,72 +193,6 @@ export async function POST(request) {
     if (user.role === 'doctor_immunization' && patient_type !== 'immunization')
       return NextResponse.json({ error: 'Immunization doctors can only register immunization patients' }, { status: 403 });
 
-    // ── WhatsApp collision check BEFORE insert ────────────────────────────────
-    const existing = await Patient.findOne({
-      where: { whatsapp_number: normalizedWhatsapp },
-      include: [{
-        model: PatientStage,
-        as: 'stages',
-        include: [{ model: StageTemplate, as: 'template', attributes: ['stage_name', 'type', 'order_index'] }],
-      }],
-    });
-
-    if (existing) {
-      // Same hospital — already registered here
-      if (existing.hospital_id === user.hospital_id) {
-        return NextResponse.json({
-          error:      'patient_exists_here',
-          message:    'This WhatsApp number is already registered at your hospital.',
-          patient_id: existing.id,
-          patient: {
-            id:           existing.id,
-            name:         existing.name,
-            patient_type: existing.patient_type,
-            status:       existing.status,
-          },
-        }, { status: 409 });
-      }
-
-      // Different hospital — show transfer candidate preview to ALL roles
-      // (doctors can see the patient info; transfer action is protected at its own endpoint)
-
-      const allStages    = existing.stages || [];
-      const visited      = allStages.filter(s => s.status === 'visited').length;
-      const upcoming     = allStages.filter(s => ['pending', 'notified'].includes(s.status)).length;
-      const skipped      = allStages.filter(s => s.status === 'skipped').length;
-      const lastVisited  = [...allStages]
-        .filter(s => s.status === 'visited')
-        .sort((a, b) => new Date(b.actual_visit_date || b.scheduled_date) - new Date(a.actual_visit_date || a.scheduled_date))[0];
-      const nextUpcoming = [...allStages]
-        .filter(s => ['pending', 'notified'].includes(s.status))
-        .sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date))[0];
-
-      return NextResponse.json({
-        error:              'patient_exists_elsewhere',
-        message:            'This patient is already registered at another TiniTraker hospital.',
-        transfer_candidate: true,
-        patient: {
-          id:              existing.id,
-          name:            existing.name,
-          whatsapp_number: existing.whatsapp_number,
-          patient_type:    existing.patient_type,
-          status:          existing.status,
-          age:             existing.age,
-          address:         existing.address,
-          stage_summary: {
-            total:        allStages.length,
-            visited,
-            upcoming,
-            skipped,
-            progress_pct: allStages.length > 0 ? Math.round((visited / allStages.length) * 100) : 0,
-            last_visited:  lastVisited  ? { name: lastVisited.template?.stage_name,  date: lastVisited.actual_visit_date  } : null,
-            next_upcoming: nextUpcoming ? { name: nextUpcoming.template?.stage_name, date: nextUpcoming.scheduled_date    } : null,
-          },
-        },
-      }, { status: 409 });
-    }
-    // ─────────────────────────────────────────────────────────────────────────
-
     let finalEdd       = edd    || null;
     let finalEddSource = edd_source || 'direct_entry';
 
@@ -274,31 +208,72 @@ export async function POST(request) {
     if ((patient_type === 'immunization' || patient_type === 'both') && !child_dob)
       return NextResponse.json({ error: 'child_dob required for immunization/both patients' }, { status: 400 });
 
-    const patient = await Patient.create({
-      hospital_id:          user.hospital_id,
-      whatsapp_number:      normalizedWhatsapp,
-      name,
-      age:                  age || null,
-      address:              address || null,
-      patient_type,
-      lmp_date:             lmp_date             || null,
-      edd:                  finalEdd,
-      edd_source:           finalEddSource,
-      edd_last_updated:     patient_type === 'pregnant' ? new Date() : null,
-      ultrasound_scan_date: ultrasound_scan_date || null,
-      child_dob:            child_dob            || null,
-      child_name:           child_name           || null,
-      child_gender:         child_gender         || null,
-      notes:                notes                || null,
-      registered_by:        user.id,
-    });
+    // A family can share one phone, so a used number is a question, not a refusal:
+    // staff confirm with allow_same_number. Our hospital row is locked so a double
+    // click can't register the same patient twice.
+    const seeAllTypes = await hasPermission(user, 'patients.view_all_types');
+    const { patient, conflict } = await sequelize.transaction(async (t) => {
+      await Hospital.findByPk(user.hospital_id, { transaction: t, lock: t.LOCK.UPDATE });
 
-    if (patient_type === 'pregnant' || patient_type === 'both') {
-      await generateStages(patient, 'pregnancy');
-    }
-    if (patient_type === 'immunization' || patient_type === 'both') {
-      await generateStages(patient, 'immunization');
-    }
+      if (allow_same_number !== true) {
+        const sameNumber = await Patient.findAll({
+          where: { whatsapp_number: normalizedWhatsapp },
+          attributes: ['id', 'hospital_id', 'name', 'patient_type', 'child_name', 'status'],
+          order: [['createdAt', 'DESC']],
+          transaction: t,
+          raw: true,
+        });
+        const here = sameNumber.filter((p) => p.hospital_id === user.hospital_id);
+        if (here.length) {
+          return {
+            conflict: {
+              error:   'patient_exists_here',
+              message: 'This WhatsApp number is already used by a patient at your hospital.',
+              patients: here
+                .filter((p) => seeAllTypes || canAccessPatient(user, p.patient_type))
+                .map(({ id, name, patient_type, child_name, status }) => ({ id, name, patient_type, child_name, status })),
+            },
+          };
+        }
+        if (sameNumber.length) {
+          // Nothing about the patient or the hospital: that is theirs to share.
+          return {
+            conflict: {
+              error:   'patient_exists_elsewhere',
+              message: 'This WhatsApp number is registered at another TiniTraker hospital.',
+            },
+          };
+        }
+      }
+
+      const created = await Patient.create({
+        hospital_id:          user.hospital_id,
+        whatsapp_number:      normalizedWhatsapp,
+        name,
+        age:                  age || null,
+        address:              address || null,
+        patient_type,
+        lmp_date:             lmp_date             || null,
+        edd:                  finalEdd,
+        edd_source:           finalEddSource,
+        edd_last_updated:     patient_type === 'pregnant' ? new Date() : null,
+        ultrasound_scan_date: ultrasound_scan_date || null,
+        child_dob:            child_dob            || null,
+        child_name:           child_name           || null,
+        child_gender:         child_gender         || null,
+        notes:                notes                || null,
+        registered_by:        user.id,
+      }, { transaction: t });
+
+      if (patient_type === 'pregnant' || patient_type === 'both') {
+        await generateStages(created, 'pregnancy', { transaction: t });
+      }
+      if (patient_type === 'immunization' || patient_type === 'both') {
+        await generateStages(created, 'immunization', { transaction: t });
+      }
+      return { patient: created };
+    });
+    if (conflict) return NextResponse.json(conflict, { status: 409 });
 
     // ── In-app notification (fire-and-forget) ──
     const typeLabel = patient_type === 'pregnant' ? 'Pregnant Patient' : 'Immunization Patient';

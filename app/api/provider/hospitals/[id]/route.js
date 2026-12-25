@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { Op } from 'sequelize';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import {
   Hospital,
@@ -17,6 +18,7 @@ import {
   ProviderNotification,
   Announcement,
   sequelize,
+  TransferRequest,
 } from '@/lib/db/models/index';
 import { handleApiError } from '@/lib/utils/validation';
 
@@ -216,6 +218,10 @@ export async function DELETE(request, { params }) {
     if (Announcement) {
       await Announcement.destroy({ where: { target_hospital_id: id }, transaction: t });
     }
+    await TransferRequest.destroy({
+      where: { [Op.or]: [{ from_hospital_id: id }, { to_hospital_id: id }] },
+      transaction: t,
+    });
 
     // 6. Delete Users
     await User.destroy({ where: { hospital_id: id }, transaction: t });

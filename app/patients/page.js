@@ -15,6 +15,7 @@ import {
   HeartPulse,
   Baby,
 } from 'lucide-react';
+import TransferRequests from '@/components/TransferRequests';
 import api from '@/lib/api';
 import EditPatientDrawer from '@/components/EditPatientDrawer';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
@@ -353,6 +354,8 @@ export default function Patients() {
 
   return (
     <div className="patients-page-container">
+      <TransferRequests onChanged={fetchPatients} />
+
       {/* Patient Type Segmented Tabs — visible unless locked to single department */}
       {!isTypeLocked && (
         <div className="patients-type-tabs-row">
