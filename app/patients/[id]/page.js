@@ -326,12 +326,12 @@ function CompleteStageModal({ stage, onClose, onSuccess }) {
   const [correctionReason, setCorrectionReason] = useState('');
   const [loading, setLoading]     = useState(false);
   const [error, setError]         = useState('');
-  const isMissed = stage?.status === 'missed';
+  const needsReason = ['missed', 'skipped'].includes(stage?.status);
 
   async function submit(e) {
     e.preventDefault();
-    if (isMissed && !correctionReason.trim()) {
-      setError('A correction reason is required to mark a missed stage as visited.');
+    if (needsReason && !correctionReason.trim()) {
+      setError(`A correction reason is required to mark a ${stage.status} stage as visited.`);
       return;
     }
     setLoading(true); setError('');
@@ -376,7 +376,7 @@ function CompleteStageModal({ stage, onClose, onSuccess }) {
             <label className="rpm-label">Visit Date *</label>
             <input className="rpm-input" type="date" value={visitDate} onChange={e => setVisitDate(e.target.value)} required />
           </div>
-          {isMissed && (
+          {needsReason && (
             <div className="rpm-field">
               <label className="rpm-label">Correction Reason *</label>
               <input
@@ -402,7 +402,7 @@ function CompleteStageModal({ stage, onClose, onSuccess }) {
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '0.5rem' }}>
             <button type="button" className="pd-btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="pd-btn-primary" disabled={loading || (isMissed && !correctionReason.trim())}>
+            <button type="submit" className="pd-btn-primary" disabled={loading || (needsReason && !correctionReason.trim())}>
               {loading ? <span className="spinner" style={{ width: 13, height: 13, borderWidth: 2 }} /> : <><CheckCircle size={14} /> Confirm Visit</>}
             </button>
           </div>
@@ -609,7 +609,7 @@ function StageDetailsModal({ stage, onClose, onOpenReschedule, onOpenSkip, onOpe
   const cfg = STATUS_CONFIG[stage.status] || STATUS_CONFIG.pending;
   const isSkipped = stage.status === 'skipped';
   const isVisited = stage.status === 'visited';
-  const isActionable = ['pending', 'notified', 'missed'].includes(stage.status);
+  const isActionable = ['pending', 'notified', 'missed', 'skipped'].includes(stage.status);
 
   const descriptionLines = (stage.template?.description || '')
     .split('\n')
@@ -801,7 +801,7 @@ function StageDetailsModal({ stage, onClose, onOpenReschedule, onOpenSkip, onOpe
                     <Calendar size={13} /> Reschedule
                   </button>
                 )}
-                {canSkip && (
+                {canSkip && !isSkipped && (
                   <button
                     type="button"
                     className="pd-action-btn-secondary"
@@ -1510,14 +1510,14 @@ export default function PatientDetail() {
                         <button className="pd-linkbtn" onClick={() => setSelectedStage(stage)}>
                           View
                         </button>
-                        {!readOnlyRow && isActionable && (
+                        {!readOnlyRow && (isActionable || isSkipped) && (
                           <>
                             {!isDeliveryMilestone && canReschedule && (
                               <button className="pd-linkbtn" onClick={() => setShowReschedule(stage)}>
                                 Reschedule
                               </button>
                             )}
-                            {canSkip && (
+                            {canSkip && !isSkipped && (
                               <button className="pd-linkbtn" onClick={() => setShowSkip(stage)}>
                                 Skip
                               </button>
@@ -1527,15 +1527,10 @@ export default function PatientDetail() {
                                 className="pd-linkbtn act-primary"
                                 onClick={() => (isDeliveryMilestone ? setShowDelivery(true) : setShowCompleteStage(stage))}
                               >
-                                {isDeliveryMilestone ? 'Record delivery' : 'Mark as visit'}
+                                {isDeliveryMilestone ? 'Record delivery' : isSkipped ? 'Record visit' : 'Mark as visit'}
                               </button>
                             )}
                           </>
-                        )}
-                        {!readOnlyRow && isSkipped && canMarkVisit && (
-                          <button className="pd-linkbtn act-primary" onClick={() => setShowCompleteStage(stage)}>
-                            Record visit
-                          </button>
                         )}
                       </div>
                     </article>
@@ -1701,7 +1696,7 @@ export default function PatientDetail() {
               setShowCompleteStage(s);
             }
           }}
-          canReschedule={canReschedule}
+          canReschedule={canReschedule && !(isBoth && selectedStage.template?.type === 'pregnancy')}
           canSkip={canSkip}
           canMarkVisit={canMarkVisit}
           canRecordDelivery={canRecordDelivery}

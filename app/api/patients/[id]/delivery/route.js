@@ -132,7 +132,8 @@ export async function POST(request, { params }) {
       }
 
       // Idempotent: existing immunization rows are never duplicated.
-      await generateStages(patient, 'immunization', { transaction: t });
+      // Doses already due (delivery entered late) stay open as missed, not skipped.
+      await generateStages(patient, 'immunization', { transaction: t, pastStatus: 'missed' });
     });
 
     const firstImmStage = await PatientStage.findOne({

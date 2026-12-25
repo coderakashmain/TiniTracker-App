@@ -5,6 +5,7 @@ import { Patient, PatientStage, StageTemplate, PatientHistory, Hospital } from '
 import { sendWhatsApp } from '@/lib/services/whatsapp.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { hasPermission, canAccessPatientAsync } from '@/lib/utils/rbac';
+import { todayDateOnly } from '@/lib/utils/dates';
 
 // PUT /api/patients/[id]/stages/[stageId]/visit
 export async function PUT(request, { params }) {
@@ -38,49 +39,19 @@ export async function PUT(request, { params }) {
     if (stage.status === 'visited') {
       return NextResponse.json({ error: 'This stage has already been marked as visited' }, { status: 409 });
     }
-    if (stage.status === 'skipped') {
-      return NextResponse.json({
-        error: 'Skipped stages cannot be marked as visited. Reschedule or reopen the stage through the correction flow.',
-      }, { status: 409 });
-    }
-    // Missed visits may be recorded late, but require an explicit correction reason.
-    if (stage.status === 'missed' && (!correction_reason || !String(correction_reason).trim())) {
-      return NextResponse.json({ error: 'A correction reason is required to mark a missed stage as visited' }, { status: 400 });
+    // Missed and skipped visits can still be recorded, with a reason.
+    if (['missed', 'skipped'].includes(stage.status) && (!correction_reason || !String(correction_reason).trim())) {
+      return NextResponse.json({ error: `A correction reason is required to mark a ${stage.status} stage as visited` }, { status: 400 });
     }
 
     const template = await StageTemplate.findByPk(stage.stage_template_id);
     if (!template) return NextResponse.json({ error: 'Stage template not found' }, { status: 400 });
 
-    // Auto-skip all previous pending/notified stages of same type
-    const previousIncompleteStages = await PatientStage.findAll({
-      where: { patient_id: id, status: { [Op.in]: ['pending', 'notified'] } },
-      include: [{ model: StageTemplate, as: 'template', where: { type: template.type, order_index: { [Op.lt]: template.order_index } } }]
-    });
-
-    for (const prevStage of previousIncompleteStages) {
-      await prevStage.update({ status: 'skipped', skip_reason: 'staff_decision', recorded_by: user.id });
-
-      // Every auto-skip must leave an audit trail.
-      await PatientHistory.create({
-        patient_id:        patient.id,
-        hospital_id:       patient.hospital_id,
-        event_type:        'stage_skipped',
-        event_data: {
-          stage_name:     prevStage.template?.stage_name,
-          scheduled_date: prevStage.scheduled_date,
-          reason:         'auto_skipped_when_later_stage_visited',
-          auto_skipped:   true,
-          triggered_by:   template.stage_name,
-        },
-        performed_by:      user.id,
-        performed_by_role: user.role,
-      });
-    }
-
     const previousStageStatus = stage.status;
 
     await stage.update({
       status:            'visited',
+      skip_reason:       null,
       actual_visit_date: actual_visit_date || new Date(),
       stage_data:        stage_data || null,
       notes:             notes || next_stage_notes || null,
@@ -88,9 +59,13 @@ export async function PUT(request, { params }) {
     });
 
     const nextStage = await PatientStage.findOne({
-      where:   { patient_id: id, status: { [Op.in]: ['pending', 'notified'] } },
+      where:   {
+        patient_id: id,
+        status: { [Op.in]: ['pending', 'notified'] },
+        scheduled_date: { [Op.gte]: todayDateOnly() },
+      },
       include: [{ model: StageTemplate, as: 'template' }],
-      order:   [['template', 'order_index', 'ASC']]
+      order:   [['scheduled_date', 'ASC'], ['template', 'order_index', 'ASC']]
     });
 
     if (nextStage && next_stage_notes) {

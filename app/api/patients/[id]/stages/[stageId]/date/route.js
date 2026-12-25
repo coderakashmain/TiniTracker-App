@@ -46,7 +46,15 @@ export async function PUT(request, { params }) {
       }, { status: 409 });
     }
 
+    // After the delivery there is no pregnancy visit left to plan.
+    if (patient.delivery_date && stage.template?.type === 'pregnancy') {
+      return NextResponse.json({
+        error: 'Pregnancy visits cannot be rescheduled after the delivery is recorded',
+      }, { status: 409 });
+    }
+
     const previousScheduledDate = stage.scheduled_date;
+    const previousStatus = stage.status;
 
     const [oldY, oldM, oldD] = (stage.scheduled_date || '').split('-').map(Number);
     const [newY, newM, newD] = new_date.split('-').map(Number);
@@ -59,8 +67,10 @@ export async function PUT(request, { params }) {
       date_overridden: true,
       override_reason: override_reason.trim(),
       recorded_by:     user.id,
-      // Rescheduling a missed visit puts it back on the active schedule.
-      ...(stage.status === 'missed' ? { status: 'pending' } : {}),
+      // The visit goes back on the active schedule, also when it was missed,
+      // skipped or already reminded about for its old date.
+      status:          'pending',
+      skip_reason:     null,
     });
 
     let cascadedCount = 0;
@@ -78,6 +88,7 @@ export async function PUT(request, { params }) {
           await sub.update({
             scheduled_date:  formattedNext,
             date_overridden: true,
+            status:          'pending',
             override_reason: `Cascaded (${diffDays > 0 ? '+' : ''}${diffDays}d) from ${stage.template.stage_name}: ${override_reason.trim()}`,
             recorded_by:     user.id
           });
@@ -115,7 +126,7 @@ export async function PUT(request, { params }) {
         patient_id:        patient.id,
         hospital_id:       patient.hospital_id,
         event_type:        'stage_rescheduled',
-        event_data:        { stage_name: stage.template?.stage_name, old_date: previousScheduledDate, new_date, reason: override_reason.trim(), cascaded: cascadedCount },
+        event_data:        { stage_name: stage.template?.stage_name, old_date: previousScheduledDate, new_date, reason: override_reason.trim(), cascaded: cascadedCount, previous_status: previousStatus },
         performed_by:      user.id,
         performed_by_role: user.role,
       });
