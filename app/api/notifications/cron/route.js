@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { runDailyJob } from '@/lib/services/cron.service';
+import { BatchRunningError, runDailyJob } from '@/lib/services/cron.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { hasPermission } from '@/lib/utils/rbac';
 
@@ -29,6 +29,8 @@ export async function POST(request) {
 
     return NextResponse.json({ message: 'Cron job triggered successfully', result });
   } catch (err) {
+    if (err instanceof BatchRunningError) return NextResponse.json({ error: err.message }, { status: 409 });
+    console.error('Batch run error:', err);
     return NextResponse.json({ error: 'Cron trigger failed', details: err.message }, { status: 500 });
   }
 }

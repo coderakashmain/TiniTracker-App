@@ -3,6 +3,7 @@ import { Op } from 'sequelize';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate, PatientHistory, Hospital } from '@/lib/db/models/index';
 import { sendWhatsApp } from '@/lib/services/whatsapp.service';
+import { findNextAppointment } from '@/lib/services/stage.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { hasPermission, canAccessPatientAsync, canChangeStageAsync } from '@/lib/utils/rbac';
 import { todayDateOnly } from '@/lib/utils/dates';
@@ -90,13 +91,16 @@ export async function PUT(request, { params }) {
     try {
       // Tidying up an old pregnancy visit after the delivery is not news for the patient.
       const isOldPregnancyVisit = Boolean(patient.delivery_date) && template.type === 'pregnancy';
-      if (!isOldPregnancyVisit) await sendWhatsApp(patient.whatsapp_number, 'stage_complete', {
-        patient_name:  patient.name,
-        stage_name:    template.stage_name,
-        next_stage:    nextStage?.template?.stage_name || 'Journey complete!',
-        next_date:     nextStage?.scheduled_date       || '',
-        hospital_name: patient.Hospital?.name,
-      }, patient.id, stage.id, patient.hospital_id);
+      if (!isOldPregnancyVisit) {
+        const appointment = await findNextAppointment(id);
+        await sendWhatsApp(patient.whatsapp_number, 'stage_complete', {
+          patient_name:  patient.name,
+          stage_name:    template.stage_name,
+          next_stage:    appointment?.template?.stage_name || 'Journey complete!',
+          next_date:     appointment?.scheduled_date       || '',
+          hospital_name: patient.Hospital?.name,
+        }, patient.id, stage.id, patient.hospital_id);
+      }
     } catch (waErr) {
       // Non-fatal — the visit is already recorded; audit/history must still be written.
       console.error('[Visit] WhatsApp notify failed:', waErr.message);

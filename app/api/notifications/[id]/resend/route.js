@@ -1,9 +1,50 @@
 import { NextResponse } from 'next/server';
-import axios from 'axios';
 import { withAuth } from '@/lib/middleware/withAuth';
-import { Notification, Patient, Hospital } from '@/lib/db/models/index';
+import { Notification, Patient, PatientStage, Hospital } from '@/lib/db/models/index';
+import { resendNotification } from '@/lib/services/whatsapp.service';
 import { hasPermission } from '@/lib/utils/rbac';
-import { isSafeOutboundUrl } from '@/lib/utils/outboundUrl';
+import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
+
+/**
+ * Why this message is no longer true and must not go out again, or null. Messages
+ * are sent as they were written, so "tomorrow" or an old date would mislead.
+ */
+function outdatedReason({ type, message_body: body, scheduled_date: date }, patient, stage) {
+  if (type === 'manual') return null; // written by staff
+  if (patient.status === 'inactive') return 'This patient is deactivated, so the message was not sent.';
+
+  const today = todayDateOnly();
+  const old = 'This message is out of date, so it was not sent again.';
+  const isAbout = (day) => Boolean(day) && (date === day || (!date && Boolean(body?.includes(day))));
+  const isOpen = ['pending', 'notified'].includes(stage?.status);
+
+  // "Your next appointment is … on <date>" and "… is scheduled for <date>"
+  const announced = body?.match(/(?:next appointment is|scheduled for)[^]*?\*(\d{4}-\d{2}-\d{2})\*/)?.[1];
+  if (announced && announced < today) return old;
+
+  switch (type) {
+    case 'reminder_7d':
+    case 'reminder_1d':
+    case 'reminder_today': {
+      if (!isOpen || !isAbout(stage.scheduled_date)) return 'This visit was changed since, so the reminder was not sent again.';
+      if (type === 'reminder_1d' && stage.scheduled_date !== addDaysToDateOnly(today, 1)) return old;
+      if (type === 'reminder_today' && stage.scheduled_date !== today) return old;
+      return null;
+    }
+    case 'missed':
+      return stage?.status === 'missed' && isAbout(stage.scheduled_date) ? null : 'This visit was changed since, so the message was not sent again.';
+    case 'stage_rescheduled':
+      return isOpen && stage.scheduled_date >= today && body?.includes(stage.scheduled_date) ? null : 'This visit was changed since, so the message was not sent again.';
+    case 'stage_complete':
+      return stage?.status === 'visited' ? null : old;
+    case 'stage_skipped':
+      return stage?.status === 'skipped' ? null : old;
+    case 'edd_updated':
+      return !patient.delivery_date && body?.includes(patient.edd) ? null : 'The due date was changed since, so the message was not sent again.';
+    default:
+      return null;
+  }
+}
 
 // POST /api/notifications/[id]/resend
 export async function POST(request, { params }) {
@@ -17,80 +58,39 @@ export async function POST(request, { params }) {
   try {
     const { id } = await params;
     const notification = await Notification.findByPk(id, {
-      include: [{ model: Patient, where: { hospital_id: user.hospital_id }, required: true }]
+      include: [
+        {
+          model: Patient,
+          where: { hospital_id: user.hospital_id },
+          required: true,
+          include: [{ model: Hospital, attributes: ['name'] }],
+        },
+        { model: PatientStage },
+      ],
     });
     if (!notification) return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
 
-    let apiUrl = process.env.WHATSAPP_API_URL;
-    let apiKey  = process.env.WHATSAPP_API_KEY;
-    let hospitalName = null;
-    try {
-      const hospital = await Hospital.findByPk(user.hospital_id, {
-        attributes: ['name', 'whatsapp_api_url', 'whatsapp_api_key'],
-      });
-      if (hospital?.name) hospitalName = hospital.name;
-      if (hospital?.whatsapp_api_url && hospital?.whatsapp_api_key) {
-        apiUrl = hospital.whatsapp_api_url;
-        apiKey  = hospital.whatsapp_api_key;
-      }
-    } catch (_) { /* fall through to env */ }
+    const patient = notification.Patient;
+    const outdated = outdatedReason(notification, patient, notification.PatientStage);
+    if (outdated) return NextResponse.json({ error: outdated }, { status: 409 });
 
-    if (!apiUrl || !apiKey)
-      return NextResponse.json({ error: 'WhatsApp API credentials not configured' }, { status: 400 });
-    if (!(await isSafeOutboundUrl(apiUrl)))
-      return NextResponse.json({ error: 'WhatsApp API URL is not allowed' }, { status: 400 });
-
-    const phone = notification.whatsapp_number.replace(/[^0-9]/g, '');
-    const hosp = hospitalName || 'your hospital';
-    const body  = notification.message_body || `Dear ${notification.Patient.name},\n\nThis is a follow-up message from *${hosp}*. Please contact us if you require any assistance.\n\nRegards,\n*${hosp}*`;
-
-    let newStatus = 'failed';
-    let providerMessageId = null;
-    let failureMessage = null;
-
-    try {
-      const response = await axios.get(apiUrl, {
-        params: { apikey: apiKey, recipient: phone, text: body },
-        timeout: 45000,
-        validateStatus: () => true,
-        maxRedirects: 0,
-      });
-
-      // Only an explicit 2xx provider success counts as sent. 5xx responses,
-      // timeouts, and network errors are failures — never optimistic.
-      const isSuccess =
-        response.status >= 200 &&
-        response.status < 300 &&
-        response.data?.success !== false &&
-        !response.data?.error;
-
-      if (isSuccess) {
-        newStatus = 'sent';
-        providerMessageId = response.data?.waMessageId || response.data?.id || response.data?.message_id || null;
-      } else {
-        const raw = response.data?.message || response.data?.error || response.data?.msg;
-        failureMessage = typeof raw === 'string' ? raw : `Gateway returned status ${response.status}`;
-      }
-    } catch (err) {
-      failureMessage = err.code === 'ETIMEDOUT' || err.code === 'ECONNABORTED'
-        ? 'WhatsApp gateway timed out'
-        : err.message;
+    if (!notification.message_body) {
+      const hosp = patient.Hospital?.name || 'your hospital';
+      notification.message_body = `Dear ${patient.name},\n\nThis is a follow-up message from *${hosp}*. Please contact us if you require any assistance.\n\nRegards,\n*${hosp}*`;
     }
 
-    await notification.update({
-      status:              newStatus,
-      sent_at:             newStatus === 'sent' ? new Date() : notification.sent_at,
-      provider_message_id: newStatus === 'sent'
-        ? (providerMessageId || notification.provider_message_id)
-        : notification.provider_message_id,
-      sent_by:             user.id,
-      sent_by_name:        user.name || null,
+    // Always the number the patient has now, not the one it went to before.
+    const { success, error } = await resendNotification(notification, {
+      to: patient.whatsapp_number,
+      hospitalId: patient.hospital_id,
+      actor: user,
+      timeout: 45000,
     });
 
     return NextResponse.json({
-      message: newStatus === 'sent' ? 'Notification resent successfully' : 'Resend attempted but delivery failed',
-      status: newStatus,
-      error: failureMessage,
+      message: success ? `Sent to ${patient.whatsapp_number}.` : `The message was not sent: ${error}`,
+      status: success ? 'sent' : 'failed',
+      error,
     });
   } catch (err) {
     console.error('Resend notification error:', err.message);

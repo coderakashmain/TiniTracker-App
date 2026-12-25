@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { withAuth } from '@/lib/middleware/withAuth';
 import { Patient, PatientStage, StageTemplate, PatientHistory, Hospital } from '@/lib/db/models/index';
-import { Op } from 'sequelize';
 import { sendWhatsApp } from '@/lib/services/whatsapp.service';
+import { findNextAppointment } from '@/lib/services/stage.service';
 import { createAppNotif } from '@/lib/services/appNotif.service';
 import { hasPermission, canAccessPatientAsync, canChangeStageAsync } from '@/lib/utils/rbac';
 
@@ -57,12 +57,7 @@ export async function PUT(request, { params }) {
       // Tidying up an old pregnancy visit after the delivery is not news for the patient.
       const isOldPregnancyVisit = Boolean(patient.delivery_date) && stage.template?.type === 'pregnancy';
       if (patient?.whatsapp_number && !isOldPregnancyVisit) {
-        // Find next upcoming appointment
-        const nextStage = await PatientStage.findOne({
-          where:   { patient_id: id, status: { [Op.in]: ['pending', 'notified'] } },
-          include: [{ model: StageTemplate, as: 'template' }],
-          order:   [['template', 'order_index', 'ASC']]
-        });
+        const nextStage = await findNextAppointment(id);
         await sendWhatsApp(
           patient.whatsapp_number,
           'stage_skipped',
