@@ -2480,7 +2480,9 @@ input.spotlight-input::placeholder {
 .divider { height: 1px; background-color: var(--color-border); }
 
 /* Animations */
-.animate-fade-in { animation: fadeIn 0.2s ease-out both; }
+/* No fill after the end, and no transform: either would make fixed popups inside
+   the page follow the page instead of the screen. */
+.animate-fade-in { animation: fadeIn 0.2s ease-out backwards; }
 @keyframes fadeIn {
   from { opacity: 0; }
   to   { opacity: 1; }
@@ -9638,10 +9640,10 @@ select.rpm-input::-ms-expand {
   border: 1px solid var(--color-border);
   border-radius: 10px;
   padding: 16px;
-  animation: fadeIn 0.25s ease;
+  animation: fadeInUp 0.25s ease;
 }
 
-@keyframes fadeIn {
+@keyframes fadeInUp {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
@@ -10006,7 +10008,7 @@ select.rpm-input::-ms-expand {
 /* Feedback Callout (Missing Parameters Notice) */
 .pwd-feedback-banner {
   margin-top: 0.15rem;
-  animation: fadeIn 0.2s ease-out;
+  animation: fadeInUp 0.2s ease-out;
 }
 
 .pwd-feedback-success {
