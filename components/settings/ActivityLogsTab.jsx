@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, UserPlus, Baby, CheckCircle, SkipForward,
   Calendar, Bell, ChevronLeft, ChevronRight, Search,
@@ -15,7 +15,6 @@ const TYPE_CFG = {
   stage_visited:      { icon: CheckCircle, category: 'stage',        label: 'Visit Completed' },
   stage_skipped:      { icon: SkipForward, category: 'stage',        label: 'Stage Skipped' },
   stage_rescheduled:  { icon: Calendar,    category: 'stage',        label: 'Rescheduled' },
-  stage_complete:     { icon: CheckCircle, category: 'stage',        label: 'Visit Completed' },
   reminder_7d:        { icon: Bell,        category: 'notification', label: 'Reminder (7d)' },
   reminder_1d:        { icon: Bell,        category: 'notification', label: 'Reminder (1d)' },
   reminder_today:     { icon: Bell,        category: 'notification', label: 'Reminder Today' },
@@ -26,6 +25,15 @@ const TYPE_CFG = {
   patient_status_changed:{ icon: User,     category: 'patient',        label: 'Status Changed' },
   manual:             { icon: Bell,        category: 'notification', label: 'Manual Message' },
 };
+
+const MESSAGE_CFG = { icon: Bell, category: 'notification', label: 'WhatsApp Message' };
+
+/** Messages have types with the same names as events, such as stage_skipped. */
+function configFor(log) {
+  const cfg = TYPE_CFG[log.subtype];
+  if (log.type === 'notification') return cfg?.category === 'notification' ? cfg : MESSAGE_CFG;
+  return cfg || { category: 'all', label: 'Activity', icon: Activity };
+}
 
 const FILTER_TABS = [
   { key: 'all',          label: 'All',           category: 'all' },
@@ -81,46 +89,47 @@ export default function ActivityLogsTab() {
   const [typeFilter, setTypeFilter] = useState('all');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const latest = useRef(0);
 
   async function load(p = 1) {
+    const request = ++latest.current; // a late answer to an older request is ignored
     setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams({ page: String(p), limit: '20', type: typeFilter });
       if (fromDate) params.set('from', fromDate);
       if (toDate) params.set('to', toDate);
+      if (search) params.set('search', search);
       const res = await api.get(`/activity?${params}`);
+      if (request !== latest.current) return;
       setLogs(res.data.logs || []);
       setTotal(res.data.total || 0);
       setPages(res.data.pages || 1);
       setPage(p);
     } catch {
-      setError('Failed to load activity logs. Please try again.');
+      if (request === latest.current) setError('Failed to load activity logs. Please try again.');
     } finally {
-      setLoading(false);
+      if (request === latest.current) setLoading(false);
     }
   }
+
+  // Search only after typing pauses, not on every key press.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchInput.trim()), 400);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   useEffect(() => {
     const timer = setTimeout(() => load(1), 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [typeFilter, fromDate, toDate]);
-
-  const filtered = useMemo(() => {
-    if (!search.trim()) return logs;
-    const q = search.toLowerCase();
-    return logs.filter((log) =>
-      log.patient?.toLowerCase().includes(q) ||
-      log.description?.toLowerCase().includes(q) ||
-      log.performedBy?.toLowerCase().includes(q)
-    );
-  }, [logs, search]);
+  }, [typeFilter, fromDate, toDate, search]);
 
   const groups = useMemo(() => {
     const result = [];
-    filtered.forEach((log) => {
+    logs.forEach((log) => {
       const key = dayKey(log.time);
       let group = result[result.length - 1];
       if (!group || group.key !== key) {
@@ -130,16 +139,17 @@ export default function ActivityLogsTab() {
       group.items.push(log);
     });
     return result;
-  }, [filtered]);
+  }, [logs]);
 
   function clearFilters() {
     setTypeFilter('all');
     setFromDate('');
     setToDate('');
+    setSearchInput('');
     setSearch('');
   }
 
-  const hasFilters = Boolean(fromDate || toDate || search || typeFilter !== 'all');
+  const hasFilters = Boolean(fromDate || toDate || searchInput || typeFilter !== 'all');
 
   return (
     <section className="setting-panel" aria-labelledby="logs-title">
@@ -162,8 +172,8 @@ export default function ActivityLogsTab() {
           <input
             type="search"
             placeholder="Search activity"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             autoComplete="off"
             aria-label="Search activity by patient, action or staff"
           />
@@ -177,7 +187,7 @@ export default function ActivityLogsTab() {
         </div>
 
         <span className="result-count">
-          Showing <b>{filtered.length}</b> of {total} events
+          Showing <b>{logs.length}</b> of {total} events
         </span>
 
         {hasFilters && (
@@ -199,7 +209,7 @@ export default function ActivityLogsTab() {
             onClick={() => setTypeFilter(tab.key)}
           >
             {tab.label}
-            {tab.key === 'all' && <span className="n">{total}</span>}
+            {tab.key === typeFilter && <span className="n">{total}</span>}
           </button>
         ))}
       </div>
@@ -212,7 +222,7 @@ export default function ActivityLogsTab() {
             <RefreshCw size={26} style={{ animation: 'spin 1s linear infinite' }} />
             <p>Loading activity logs...</p>
           </div>
-        ) : filtered.length === 0 ? (
+        ) : logs.length === 0 ? (
           <div className="empty">
             <Activity size={28} />
             <strong>No activity matches</strong>
@@ -229,7 +239,7 @@ export default function ActivityLogsTab() {
                 <span>{group.items.length} event{group.items.length === 1 ? '' : 's'}</span>
               </div>
               {group.items.map((log) => {
-                const cfg = TYPE_CFG[log.subtype] || { category: 'all', label: 'Activity', icon: Activity };
+                const cfg = configFor(log);
                 return (
                   <div key={log.id} className={`audit-event cat-${cfg.category}`}>
                     <LogIcon category={cfg.category} />
@@ -272,8 +282,8 @@ export default function ActivityLogsTab() {
 
       <div className="audit-foot">
         <span>
-          {filtered.length
-            ? <>Newest activity first · <b>{filtered.length}</b> event{filtered.length === 1 ? '' : 's'} on this page</>
+          {logs.length
+            ? <>Newest activity first · <b>{logs.length}</b> event{logs.length === 1 ? '' : 's'} on this page</>
             : 'Newest activity first · all times clinic local'}
         </span>
         {pages > 1 && (

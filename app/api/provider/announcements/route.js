@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
 import { handleApiError } from '@/lib/utils/validation';
-import { announcementTextProblem } from '@/lib/utils/announcements';
-import { sequelize, Announcement, Hospital, AppNotification } from '@/lib/db/models/index';
+import { announcementTextProblem, PRIORITIES } from '@/lib/utils/announcements';
+import { deliverAnnouncement } from '@/lib/services/announcement.service';
+import { sequelize, Announcement, Hospital } from '@/lib/db/models/index';
 
 // GET /api/provider/announcements — list all broadcasts & stats
 export async function GET(request) {
@@ -63,7 +64,7 @@ export async function POST(request) {
     const problem = announcementTextProblem(title, message);
     if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
-    if (!['info', 'warning', 'urgent'].includes(priority)) {
+    if (!PRIORITIES.includes(priority)) {
       return NextResponse.json({ error: 'priority must be info, warning, or urgent' }, { status: 400 });
     }
     if (!['all', 'hospital'].includes(target_type)) {
@@ -81,9 +82,6 @@ export async function POST(request) {
       }
     }
 
-    const prefix = priority === 'urgent' ? '🚨 [URGENT] ' : priority === 'warning' ? '⚠️ [NOTICE] ' : '📢 ';
-    const notifTitle = `${prefix}${title.trim()}`;
-
     // Announcement and all delivery records are created atomically. If the feed
     // dispatch fails, the announcement is rolled back rather than left orphaned.
     const { announcement, deliveredCount } = await sequelize.transaction(async (t) => {
@@ -97,53 +95,7 @@ export async function POST(request) {
         is_pinned: Boolean(is_pinned),
       }, { transaction: t });
 
-      const baseNotification = {
-        patient_id: null,
-        actor_id: admin.id,
-        actor_name: admin.name || 'TiniTraker Superadmin',
-        event_type: 'platform_announcement',
-        title: notifTitle,
-        body: message.trim(),
-      };
-
-      let count = 0;
-      if (target_type === 'all') {
-        const activeHospitals = await Hospital.findAll({
-          attributes: ['id'],
-          where: { is_blocked: false },
-          transaction: t,
-        });
-
-        const notifRecords = activeHospitals.map((h) => ({
-          ...baseNotification,
-          hospital_id: h.id,
-          meta: {
-            announcement_id: created.id,
-            priority,
-            is_pinned: Boolean(is_pinned),
-            broadcast: true,
-          },
-        }));
-
-        if (notifRecords.length > 0) {
-          await AppNotification.bulkCreate(notifRecords, { transaction: t });
-          count = notifRecords.length;
-        }
-      } else {
-        await AppNotification.create({
-          ...baseNotification,
-          hospital_id: target_hospital_id,
-          meta: {
-            announcement_id: created.id,
-            priority,
-            is_pinned: Boolean(is_pinned),
-            broadcast: false,
-          },
-        }, { transaction: t });
-        count = 1;
-      }
-
-      return { announcement: created, deliveredCount: count };
+      return { announcement: created, deliveredCount: await deliverAnnouncement(created, t) };
     });
 
     return NextResponse.json({

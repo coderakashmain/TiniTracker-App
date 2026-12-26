@@ -11,7 +11,7 @@ import {
   Calendar, AlertTriangle, CheckCircle, Users, Send,
   ArrowRightLeft, ClipboardList, UserPlus, Home, Building2,
   Users2, ArrowRight, Syringe, HeartPulse, Zap,
-  Settings, ShieldCheck, MapPin
+  Settings, ShieldCheck, MapPin, Pin
 } from 'lucide-react';
 import api from '@/lib/api';
 
@@ -464,7 +464,8 @@ function BellDropdown({ onClose }) {
 
   useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
 
-  const recent = notifications.slice(0, 3);
+  const pinned = notifications.filter((n) => n.is_pinned);
+  const recent = [...pinned, ...notifications.filter((n) => !n.is_pinned).slice(0, 3)];
 
   return (
     <div className="bell-dropdown">
@@ -504,7 +505,10 @@ function BellDropdown({ onClose }) {
               <div className="bell-item-content">
                 <div className="bell-item-title">{n.title}</div>
                 {n.body && <div className="bell-item-body">{n.body}</div>}
-                <div className="bell-item-time">{timeAgo(n.createdAt)}</div>
+                <div className="bell-item-time">
+                  {n.is_pinned && <><Pin size={10} style={{ verticalAlign: '-1px' }} /> Pinned · </>}
+                  {timeAgo(n.meta?.announced_at || n.createdAt)}
+                </div>
               </div>
               {!n.is_read && <div className="bell-item-dot" />}
             </div>

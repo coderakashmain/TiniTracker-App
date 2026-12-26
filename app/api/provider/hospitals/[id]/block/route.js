@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withProviderAuth } from '@/lib/middleware/withProviderAuth';
-import { Hospital } from '@/lib/db/models/index';
+import { Hospital, sequelize } from '@/lib/db/models/index';
+import { deliverPinnedTo } from '@/lib/services/announcement.service';
 
 // POST /api/provider/hospitals/[id]/block — suspend or unsuspend a hospital
 export async function POST(request, { params }) {
@@ -22,7 +23,10 @@ export async function POST(request, { params }) {
       targetBlocked = !hospital.is_blocked;
     }
 
-    await hospital.update({ is_blocked: targetBlocked });
+    await sequelize.transaction(async (t) => {
+      await hospital.update({ is_blocked: targetBlocked }, { transaction: t });
+      if (!targetBlocked) await deliverPinnedTo(hospital.id, t); // sent while it was suspended
+    });
 
     return NextResponse.json({
       message: targetBlocked

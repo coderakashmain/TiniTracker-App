@@ -15,6 +15,12 @@ const UPDATABLE_KEYS = [
   'enterprise_plan_price',
 ];
 
+const PLAN_PRICES = {
+  starter_plan_price: 'Starter',
+  pro_plan_price: 'Professional',
+  enterprise_plan_price: 'Enterprise',
+};
+
 // GET /api/provider/settings — get current platform configuration
 export async function GET(request) {
   const { admin, errorResponse } = await withProviderAuth(request);
@@ -53,10 +59,12 @@ export async function PATCH(request) {
     }
     settings.default_trial_days = Math.round(trialDays);
 
-    for (const key of ['starter_plan_price', 'pro_plan_price', 'enterprise_plan_price']) {
-      const price = Number(settings[key]);
+    for (const [key, plan] of Object.entries(PLAN_PRICES)) {
+      const typed = settings[key];
+      // An empty box is not a price of 0, which would make the plan free.
+      const price = typed === null || typed === undefined || String(typed).trim() === '' ? NaN : Number(typed);
       if (!Number.isFinite(price) || price < 0) {
-        return NextResponse.json({ error: `${key} must be a non-negative number` }, { status: 400 });
+        return NextResponse.json({ error: `Enter the ${plan} plan price (0 makes the plan free)` }, { status: 400 });
       }
       settings[key] = Math.round(price);
     }

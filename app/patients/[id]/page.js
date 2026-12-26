@@ -35,6 +35,7 @@ import api from '@/lib/api';
 import { useAuthStore, hasUserPermission } from '@/store/authStore';
 import { todayDateOnly } from '@/lib/utils/dates';
 import { deliveryRange, eddRange, rescheduleRange, visitRange } from '@/lib/utils/patientRules';
+import { formatSkipReason } from '@/lib/utils/skipReasons';
 
 const STATUS_CONFIG = {
   pending:  { label: 'Scheduled', badge: 'badge-pending' },
@@ -76,17 +77,6 @@ function parseDate(value) {
 function fmt(d) {
   const date = parseDate(d);
   return date ? date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
-}
-
-function formatSkipReason(reason) {
-  if (!reason) return 'Staff decision';
-  const labels = {
-    pre_registration: 'Scheduled before patient registration',
-    date_revised: 'Schedule revised after an EDD change',
-    delivery_completed: 'Pregnancy care completed with delivery',
-    staff_decision: 'Staff decision',
-  };
-  return labels[reason] || reason;
 }
 
 function formatPhoneDisplay(num) {

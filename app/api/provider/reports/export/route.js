@@ -245,7 +245,7 @@ export async function GET(request) {
       const notifs = await AppNotification.findAll({
         where,
         order: [['createdAt', 'DESC']],
-        limit: 1000,
+        limit: 20000,
       });
 
       // Map hospital names

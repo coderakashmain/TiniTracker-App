@@ -6,6 +6,7 @@ import { seedRolesAndPermissionsForHospital } from '@/lib/seeders/roles.seed.js'
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 import { setSessionCookie, signUserToken } from '@/lib/utils/session';
 import { passwordProblem } from '@/lib/utils/validation';
+import { deliverPinnedTo } from '@/lib/services/announcement.service';
 
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -92,6 +93,8 @@ export async function POST(request) {
         role:                  'admin',
         force_password_change: false,
       }, { transaction: t });
+
+      await deliverPinnedTo(createdHospital.id, t);
     });
 
     try {

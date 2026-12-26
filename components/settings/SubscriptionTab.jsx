@@ -279,6 +279,7 @@ export default function SubscriptionTab() {
               const billedText = billingCycle === 'annual'
                 ? `₹${plan.annualPrice.toLocaleString('en-IN')} billed annually`
                 : 'Billed monthly';
+              const isFree = price === 0;
 
               return (
                 <div
@@ -291,9 +292,9 @@ export default function SubscriptionTab() {
                     <div className="plan-tagline">{plan.tagline}</div>
                   </div>
                   <div className="plan-price">
-                    ₹{price.toLocaleString('en-IN')}<small>/ month</small>
+                    {isFree ? 'Free' : <>₹{price.toLocaleString('en-IN')}<small>/ month</small></>}
                   </div>
-                  <div className="plan-blurb">{billedText}</div>
+                  <div className="plan-blurb">{isFree ? 'No charge' : billedText}</div>
                   <ul className="plan-features">
                     {plan.features.map((feature, index) => (
                       <li key={index}>
@@ -349,9 +350,13 @@ export default function SubscriptionTab() {
                   <div className="dlg-plan">
                     <div className="dlg-plan-name">{modalPlan.name}</div>
                     <div className="dlg-plan-note">
-                      ₹{(billingCycle === 'annual' ? Math.round(modalPlan.annualPrice / 12) : modalPlan.monthlyPrice).toLocaleString('en-IN')} / month
-                      {' · '}
-                      {billingCycle === 'annual' ? `₹${modalPlan.annualPrice.toLocaleString('en-IN')} billed annually` : 'billed monthly'}
+                      {modalPlan.monthlyPrice === 0 ? 'Free' : (
+                        <>
+                          ₹{(billingCycle === 'annual' ? Math.round(modalPlan.annualPrice / 12) : modalPlan.monthlyPrice).toLocaleString('en-IN')} / month
+                          {' · '}
+                          {billingCycle === 'annual' ? `₹${modalPlan.annualPrice.toLocaleString('en-IN')} billed annually` : 'billed monthly'}
+                        </>
+                      )}
                     </div>
                   </div>
 

@@ -5,6 +5,7 @@ import { Patient, PatientStage, StageTemplate, Notification, PatientHistory } fr
 import { careScope, hasPermission, scopePatientTypes } from '@/lib/utils/rbac';
 import { messagesInScope } from '@/lib/services/careScope.service';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
+import { SYSTEM_SKIPS } from '@/lib/utils/skipReasons';
 
 // GET /api/patients/dashboard-activity
 export async function GET(request) {
@@ -66,7 +67,12 @@ export async function GET(request) {
     });
 
     const missedVisits = await PatientStage.findAll({
-      where: { status: { [Op.in]: ['missed', 'skipped'] } },
+      where: {
+        [Op.or]: [
+          { status: 'missed' },
+          { status: 'skipped', skip_reason: { [Op.or]: [{ [Op.is]: null }, { [Op.notIn]: SYSTEM_SKIPS }] } },
+        ],
+      },
       include: [
         {
           model: StageTemplate, as: 'template',

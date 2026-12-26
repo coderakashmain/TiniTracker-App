@@ -8,6 +8,7 @@ import { getPlatformSettings } from '@/lib/services/platformSettings.service';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
 import { setSessionCookie, signUserToken } from '@/lib/utils/session';
 import { passwordProblem } from '@/lib/utils/validation';
+import { deliverPinnedTo } from '@/lib/services/announcement.service';
 
 export async function POST(request) {
   try {
@@ -143,6 +144,8 @@ export async function POST(request) {
         role:                  'admin',
         force_password_change: false,
       }, { transaction: t });
+
+      await deliverPinnedTo(createdHospital.id, t);
     });
 
     // Cleanup OTP store entry

@@ -8,6 +8,7 @@ import { normalizePlanKey, normalizeBillingCycle, CYCLE_DAYS, PLAN_KEYS } from '
 import { emailProblem, handleApiError, hospitalDetailsProblem, passwordProblem } from '@/lib/utils/validation';
 import { nameProblem } from '@/lib/utils/patientRules';
 import { addDaysToDateOnly, todayDateOnly } from '@/lib/utils/dates';
+import { deliverPinnedTo } from '@/lib/services/announcement.service';
 
 // GET /api/provider/hospitals — list all hospitals with active subscription status and metrics
 export async function GET(request) {
@@ -161,6 +162,8 @@ export async function POST(request) {
         is_active:     true,
         created_by:    admin.id,
       }, { transaction: t });
+
+      await deliverPinnedTo(hospital.id, t);
 
       await t.commit();
     } catch (innerErr) {
